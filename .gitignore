@@ -1,0 +1,21 @@
+# Vite ve React
+node_modules/
+dist/
+.eslintcache
+
+# Python
+__pycache__/
+venv/
+*.pyc
+
+# Ortam değişkenleri ve gizli bilgiler (ör. veritabanı bağlantı adresi)
+.env
+
+# Simülasyonun ürettiği yerel veritabanı dosyaları depoya girmez
+*.sqlite
+*.sqlite3
+*.db
+
+# İşletim sistemi dosyaları
+.DS_Store
+Thumbs.db

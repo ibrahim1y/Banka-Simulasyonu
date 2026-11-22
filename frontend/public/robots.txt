@@ -1,0 +1,3 @@
+# Eğitim amaçlı simülasyon sitesidir, arama motorlarında listelenmez.
+User-agent: *
+Disallow: /

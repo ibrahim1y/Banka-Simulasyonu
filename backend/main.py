@@ -1,0 +1,62 @@
+# Banka Simülasyonu'nun sunucusu: API uçları, istek sınırları ve derlenmiş arayüzün sunulması.
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+import koruma
+
+app = FastAPI(title="Banka Simülasyonu")
+
+# Her API isteğinde gövde boyutu ve adres başına istek sayısı denetlenir. Sağlık kontrolü sayılmaz.
+hiz_siniri = koruma.HizSiniri()
+
+
+@app.middleware("http")
+async def koruma_katmani(request: Request, call_next):
+    yol = request.url.path
+    if yol.startswith("/api/") and yol != "/api/saglik":
+        if koruma.govde_cok_buyuk(request.headers):
+            return JSONResponse(status_code=413, content={"detail": "İstek çok büyük"})
+        adres = koruma.istemci_adresi(request.headers, request.client.host if request.client else "")
+        if not hiz_siniri.izin_ver(adres):
+            return JSONResponse(status_code=429, content={"detail": "Çok fazla istek, biraz sonra tekrar deneyin"})
+    return await call_next(request)
+
+
+# Barındırma servisi sunucunun ayakta olduğunu bu adresle kontrol eder.
+@app.get("/api/saglik")
+def get_saglik():
+    return {"durum": "ok"}
+
+
+# Tanımsız API adresleri arayüz sayfasına düşmesin, açık bir 404 dönsün.
+# Adresler tanımlanma sırasıyla eşleştiği için bu uç bütün API uçlarından sonra gelmeli.
+@app.api_route("/api/{yol:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
+def api_bulunamadi(yol: str):
+    return JSONResponse(status_code=404, content={"detail": "Böyle bir API adresi yok"})
+
+
+class TekSayfaDosyalari(StaticFiles):
+    """Arayüz kendi yönlendiricisini kullandığı için /panel gibi adresler diskte dosya olarak yoktur.
+    Bulunamayan sayfa adreslerinde index.html verilir, sayfa yenilenince de doğru ekran açılır.
+    Uzantılı adresler (ör. eksik bir .js dosyası) yine 404 döner."""
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as hata:
+            son_parca = path.rsplit("/", 1)[-1]
+            if hata.status_code == 404 and "." not in son_parca:
+                return await super().get_response("index.html", scope)
+            raise
+
+
+# Derlenmiş arayüz varsa site de buradan sunulur. Bu kısım en sonda kalmalı,
+# yoksa kök adrese bağlanan dosyalar API adreslerinin önüne geçer.
+ARAYUZ_KLASORU = Path(os.environ.get("ARAYUZ_KLASORU", Path(__file__).resolve().parent.parent / "frontend" / "dist"))
+if ARAYUZ_KLASORU.is_dir():
+    app.mount("/", TekSayfaDosyalari(directory=ARAYUZ_KLASORU, html=True), name="arayuz")

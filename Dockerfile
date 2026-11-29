@@ -21,6 +21,10 @@ COPY backend/ ./
 ARG MUSTERI_SAYISI=1000
 ARG GECMIS_GUN=365
 RUN python uretici.py /app/backend/banka.sqlite --musteri ${MUSTERI_SAYISI} --gun ${GECMIS_GUN}
+# Geçmiş, olay günlüğündeki ziyaretçi olaylarıyla birlikte derleme gününün başına kadar ilerletilir;
+# sunucu açılışta yalnızca son derlemeden bu yana geçen süreyi işler. Günlüğün adresi Render'daki "database_url" gizli
+# dosyasından okunur ve imaja yazılmaz. Gizli dosya yoksa (CI, yerel derleme) bu adım hiçbir şey değiştirmez.
+RUN --mount=type=secret,id=database_url,dst=/etc/secrets/database_url python ilerlet.py /app/backend/banka.sqlite
 COPY --from=arayuz /app/frontend/dist /app/frontend/dist
 
 # Barındırma servisi portu PORT ortam değişkeniyle verir.

@@ -1,0 +1,30 @@
+# Her ayın başında Render'da önbelleği temizleyerek yeniden derleme başlatır.
+# Derleme, bankayı o güne kadar ilerlettiği için sunucunun açılışta yetişmesi gereken süre en fazla bir ay olarak kalır.
+# Önbellek temizlenmezse ilerletme adımı önbellekten gelir ve hiçbir şey ilerlemez.
+#
+# Gerekli depo sırları (Settings → Secrets and variables → Actions):
+#   RENDER_API_KEY   : Render hesap ayarlarından oluşturulan API anahtarı
+#   RENDER_SERVIS_ID : Render'daki servisin kimliği (srv-... biçiminde)
+# Sırlar tanımlı değilse iş hiçbir şey yapmadan biter.
+name: Aylık yeniden derleme
+
+on:
+  schedule:
+    - cron: "0 1 1 * *"  # her ayın 1'i, 01:00 UTC (04:00 İstanbul)
+  workflow_dispatch:
+
+jobs:
+  derle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Render'da önbelleği temizleyerek derlemeyi başlat
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVIS_ID: ${{ secrets.RENDER_SERVIS_ID }}
+        run: |
+          if [ -z "$RENDER_API_KEY" ] || [ -z "$RENDER_SERVIS_ID" ]; then
+            echo "::notice::RENDER_API_KEY veya RENDER_SERVIS_ID tanımlı değil, yeniden derleme atlandı."
+            exit 0
+          fi
+          curl -fsS -X POST "https://api.render.com/v1/services/${RENDER_SERVIS_ID}/deploys"             -H "Authorization: Bearer ${RENDER_API_KEY}"             -H "Content-Type: application/json"             -d '{"clearCache": "clear"}' > /dev/null
+          echo "Render'da yeniden derleme başlatıldı."

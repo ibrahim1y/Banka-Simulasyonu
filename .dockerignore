@@ -7,3 +7,5 @@
 **/*.pyc
 **/.env
 **/.eslintcache
+# Render gizli dosyaları derleme klasörüne de kopyalar; imaja girmesinler.
+database_url

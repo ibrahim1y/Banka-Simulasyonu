@@ -26,6 +26,9 @@ TEMEL_VERITABANI = Path(os.environ.get("TEMEL_VERITABANI", BACKEND_KLASORU / "ba
 CALISMA_VERITABANI = Path(os.environ.get("CALISMA_VERITABANI", BACKEND_KLASORU / "banka-calisma.sqlite"))
 # DATABASE_URL tanımlı değilse ziyaretçi olayları bu yerel dosyada tutulur.
 YEREL_OLAY_GUNLUGU = Path(os.environ.get("OLAY_GUNLUGU", BACKEND_KLASORU / "ziyaretci-olaylari.sqlite"))
+# Açılıştaki yetişme varsayılan olarak bellekte yapılır (hızlı, ama veritabanı kadar ek bellek ister).
+# Bellek sınırı dar bir sunucuda BELLEKTE_YETIS=0 verilirse yetişme doğrudan dosya üzerinde, daha yavaş ama az bellekle yapılır.
+BELLEKTE_YETIS = os.environ.get("BELLEKTE_YETIS", "1") != "0"
 
 
 @asynccontextmanager
@@ -40,7 +43,7 @@ async def omur(app: FastAPI):
         # Ziyaretçi olay türleri, günlük yeniden oynatılmadan önce tanımlanmalı.
         app.state.ziyaretci = ZiyaretciServisi(simulasyon)
         # Açılıştaki yetişme bellekte yapılır, birkaç kat daha hızlıdır.
-        simulasyon.baslat(bellekte=True)
+        simulasyon.baslat(bellekte=BELLEKTE_YETIS)
     else:
         gunluk.warning("%s bulunamadı; önce 'python uretici.py' ile geçmişi üretin", TEMEL_VERITABANI)
     app.state.simulasyon = simulasyon

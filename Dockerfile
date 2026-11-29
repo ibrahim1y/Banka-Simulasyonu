@@ -17,7 +17,10 @@ RUN pip install -r requirements.txt
 COPY backend/ ./
 # Bir yıllık sentetik geçmiş imaj derlenirken bir kez üretilir (birkaç dakika sürer).
 # Sunucu her açılışta bu dosyanın bir kopyasıyla başlar.
-RUN python uretici.py /app/backend/banka.sqlite
+# Dünyanın boyutu derleme argümanıyla küçültülebilir (CI'da imajı hızlıca denemek için).
+ARG MUSTERI_SAYISI=1000
+ARG GECMIS_GUN=365
+RUN python uretici.py /app/backend/banka.sqlite --musteri ${MUSTERI_SAYISI} --gun ${GECMIS_GUN}
 COPY --from=arayuz /app/frontend/dist /app/frontend/dist
 
 # Barındırma servisi portu PORT ortam değişkeniyle verir.

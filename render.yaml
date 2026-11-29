@@ -3,6 +3,8 @@ services:
   - type: web
     name: banka-simulasyonu
     runtime: docker
+    # Neon veritabanıyla aynı bölgede (Frankfurt) olsun; ziyaretçi işlemleri günlüğe daha hızlı yazılır.
+    region: frankfurt
     plan: free
     healthCheckPath: /api/saglik
     autoDeploy: true

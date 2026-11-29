@@ -1,4 +1,5 @@
 # Her push'ta ve pull request'te backend ve frontend testleri, lint ve derleme çalışır.
+# Ayrıca Docker imajı derlenip çalıştırılır ve temel uçlar yayındaki gibi denenir.
 name: Testler
 
 on:
@@ -13,8 +14,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -28,8 +29,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -38,3 +39,30 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  # İmaj küçük bir dünyayla derlenir (birkaç saniyelik üretim) ve Render'ın ücretsiz planı gibi 512 MB bellekle çalıştırılır.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: İmajı derle
+        run: docker build --build-arg MUSTERI_SAYISI=60 --build-arg GECMIS_GUN=30 -t banka-simulasyonu .
+      - name: Kapsayıcıyı başlat ve simülasyonun yetişmesini bekle
+        run: |
+          docker run -d --name banka -p 8000:8000 --memory=512m banka-simulasyonu
+          for i in $(seq 1 90); do
+            if curl -sf localhost:8000/api/durum | grep -q '"hazir":true'; then echo "hazır ($i)"; exit 0; fi
+            sleep 2
+          done
+          echo "Simülasyon 3 dakikada hazır olmadı"; exit 1
+      - name: Uçları dene
+        run: |
+          curl -sf localhost:8000/api/saglik
+          curl -sf localhost:8000/api/panel/ozet > /dev/null
+          curl -sf "localhost:8000/api/panel/islemler?adet=5" > /dev/null
+          curl -sf localhost:8000/panel | grep -q "Banka Simülasyonu"
+          ANAHTAR=$(curl -sf -X POST localhost:8000/api/ziyaretci | python3 -c "import sys, json; print(json.load(sys.stdin)['anahtar'])")
+          curl -sf -H "X-Ziyaretci-Anahtar: $ANAHTAR" localhost:8000/api/ben | grep -q '"hesaplar"'
+      - name: Hata olursa sunucu günlüklerini göster
+        if: failure()
+        run: docker logs banka

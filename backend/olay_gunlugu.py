@@ -57,7 +57,8 @@ class PostgresOlayGunlugu:
     def _bagla(self):
         # Neon'un ücretsiz planı boşta kalan bağlantıyı kapatabilir; kopmuş bağlantı yeniden açılır.
         if self._baglanti is None or self._baglanti.closed:
-            self._baglanti = self._psycopg.connect(self.adres, autocommit=True, connect_timeout=15)
+            # Hazırlanmış sorgular kapalı; Neon'un bağlantı havuzu (PgBouncer) adresiyle de sorunsuz çalışsın.
+            self._baglanti = self._psycopg.connect(self.adres, autocommit=True, connect_timeout=15, prepare_threshold=None)
         return self._baglanti
 
     def _calistir(self, sorgu: str, parametreler: tuple):

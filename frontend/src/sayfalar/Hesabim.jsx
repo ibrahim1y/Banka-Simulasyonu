@@ -8,6 +8,7 @@ import Hesaplarim from './hesabim/Hesaplarim.jsx';
 import HosGeldin from './hesabim/HosGeldin.jsx';
 import IslemFormlari from './hesabim/IslemFormlari.jsx';
 import Kartlarim from './hesabim/Kartlarim.jsx';
+import YatirimHesabi from './hesabim/YatirimHesabi.jsx';
 
 const SAYFA = 30;
 // Simülasyondaki diğer müşteriler zaman zaman para gönderdiği için sayfa arada bir yenilenir.
@@ -133,6 +134,7 @@ export default function Hesabim() {
         </div>
         <div className="min-w-0 space-y-4">
           <Kartlarim kartlar={ben.kartlar} yenile={yenile} />
+          <YatirimHesabi />
           <Kutu baslik="Tanıdıklarım">
             <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
               Bu sanal müşteriler zaman zaman sana para gönderir. Onlara para göndermek için hesap numaralarını kullanabilirsin.

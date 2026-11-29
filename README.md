@@ -101,6 +101,20 @@ npm install
 npm run dev    # /api istekleri 8000 portundaki backend'e yönlendirilir
 ```
 
+## Masaüstü uygulaması (Windows)
+
+Uygulama, terminal komutu gerektirmeden kendi penceresinde açılan bir Windows uygulaması olarak da derlenebilir. Sunucu aynı süreç içinde arka planda çalışır; arayüz Windows'un WebView2 bileşeniyle gösterilir. Pencere kapanınca sunucu da durur.
+
+```bash
+pip install -r backend/requirements.txt -r masaustu/requirements.txt
+python masaustu/derle.py
+```
+
+- **Çıktı:** `masaustu/dist/BankaSimulasyonu/BankaSimulasyonu.exe` (klasör yaklaşık 215 MB, tek parça halinde taşınabilir).
+- **Kaynak koddan çalıştırma:** derlemeden denemek için `python masaustu/baslat.py`.
+- **Veriler:** `%LOCALAPPDATA%\BankaSimulasyonu` klasöründe tutulur: çalışma veritabanı, ziyaretçi olay günlüğü, pencerenin tarayıcı verileri (sanal müşterinin anahtarı) ve günlük dosyası. Sanal müşteri bir sonraki açılışta da durur.
+- **Port:** uygulama `127.0.0.1:47615` adresini kullanır; adres sabittir, çünkü müşteri anahtarı adrese bağlı saklanır.
+
 ## Testler
 
 ```bash

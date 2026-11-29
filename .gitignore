@@ -22,3 +22,7 @@ venv/
 # İşletim sistemi dosyaları
 .DS_Store
 Thumbs.db
+
+# Masaüstü uygulamasının derleme çıktıları
+masaustu/build/
+masaustu/dist/

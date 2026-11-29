@@ -153,6 +153,12 @@ CREATE TABLE IF NOT EXISTS bildirimler (
     okundu INTEGER NOT NULL DEFAULT 0 CHECK (okundu IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS bildirimler_musteri_zaman ON bildirimler(musteri_id, zaman);
+
+-- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
+CREATE TABLE IF NOT EXISTS simulasyon_durumu (
+    anahtar TEXT PRIMARY KEY,
+    deger TEXT NOT NULL
+);
 """
 
 

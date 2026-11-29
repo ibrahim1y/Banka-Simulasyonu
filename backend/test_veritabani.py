@@ -48,7 +48,8 @@ class SemaTestleri(unittest.TestCase):
         tablolar = {s[0] for s in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         self.assertEqual(
             tablolar,
-            {"musteriler", "hesaplar", "kartlar", "is_yerleri", "tanidiklar", "islemler", "kayitlar", "uyarilar", "bildirimler"},
+            {"musteriler", "hesaplar", "kartlar", "is_yerleri", "tanidiklar", "islemler", "kayitlar", "uyarilar", "bildirimler",
+             "simulasyon_durumu"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):

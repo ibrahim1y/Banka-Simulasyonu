@@ -1,0 +1,139 @@
+# Banka Simülasyonu
+
+[![Testler](https://github.com/ibrahim1y/Banka-Simulasyonu/actions/workflows/testler.yml/badge.svg)](https://github.com/ibrahim1y/Banka-Simulasyonu/actions/workflows/testler.yml)
+
+Kurgusal müşterilerle sürekli işleyen, eğitim amaçlı bir bankacılık simülasyonu.
+
+Bin sanal müşterinin bir yıllık geçmişi tek bir tohum değerinden üretilir. Simülasyon gerçek zamanla akmaya devam eder: müşteriler maaş alır, fatura ve kira öder, kartla alışveriş yapar, birbirine para gönderir. Her işlem bankanın uygunluk kurallarından geçer; uygun olmayan işlem reddedilir ya da işaretlenir.
+
+Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu müşteriyle işlem yapabilir ve Banka Paneli'nden bütün bankanın akışını izleyebilir.
+
+> **Bu bir simülasyondur.** Bankacılık hizmeti sunmaz; gerçek para, gerçek hesap, gerçek kart veya gerçek kişi kullanmaz. Hiçbir banka veya finans kuruluşuyla bağlantısı yoktur. Ticari değildir.
+
+## Özellikler
+
+**Hesabım (ziyaretçinin müşterisi)**
+- Ad, e-posta veya şifre istenmeden açılan kurgusal müşteri. İçinde 25.000 TL bakiyeli vadesiz hesap, banka kartı ve kredi kartı bulunur.
+- Tanıdıklara veya hesap numarasıyla başka müşterilere havale.
+- Kurgusal iş yerlerinde kartla ödeme ve kredi kartı borcu ödemesi.
+- Kartı kullanıma kapatıp yeniden açma.
+- Hesap hareketleri ve bildirimler. Sonuç kutusu, işlemin hangi kurala takıldığını anlatır.
+- Tanıdık sanal müşteriler zaman zaman ziyaretçiye para gönderir.
+
+**Banka Paneli**
+- Müşteri sayısı, toplam mevduat, kredi kartı borcu ve günün işlemleri.
+- Son 30 günün işlem hacmi; uyarı alan ve reddedilen işlemlerin günlük grafiği. Grafikler tablo olarak da görüntülenebilir.
+- Canlı işlem akışı (Server-Sent Events).
+- Kurallara takılan işlemler, kategori dağılımı, müşteri arama ve müşteri ayrıntısı.
+
+## İşlem motoru ve kurallar
+
+Simülasyonun ürettiği işlemler de ziyaretçinin yaptığı işlemler de aynı motordan geçer:
+
+```
+istek → geçerlilik denetimi → uygunluk kuralları → karar (ONAY / UYARI / RET) → kayıt
+```
+
+| Kural | Karar | Ne zaman |
+|---|---|---|
+| Yetersiz bakiye | RET | Vadesiz hesap sıfırın altına inecekse |
+| Kredi kartı limiti | RET | Kredi kartı limiti aşılacaksa |
+| Kapalı kart | RET | Kart kullanıma kapatılmışsa |
+| Süresi dolmuş kart | RET | Son kullanma ayı geçmişse |
+| Kart günlük limiti | RET | Kartın o günkü harcamaları limiti aşacaksa |
+| Havale günlük limiti | RET | Hesabın o günkü havaleleri 50.000 TL'yi aşacaksa |
+| Olağandışı tutar | UYARI | Tutar, son 90 günün ortalamasının 5 katından fazlaysa |
+| Sık işlem | UYARI | Son 10 dakikada 5'ten fazla işlem varsa |
+| Gece yüksek tutar | UYARI | 00:00–05:59 arasında 5.000 TL ve üstü |
+| Tekrarlı havale | UYARI | Aynı alıcıya 1 saat içinde 3. havale |
+
+- **RET:** işlem ve gerekçesi kaydedilir, para hareket etmez.
+- **UYARI:** işlem gerçekleşir ama işaretlenir ve müşteriye bildirim gider.
+
+Para hareketleri **çift taraflı** kaydedilir: her işlemin kayıtlarının toplamı sıfırdır ve bütün hesapların bakiyelerinin toplamı her an sıfırdır. Tutarlar tam sayı kuruş olarak tutulur. Vadesiz hesabın eksiye düşmemesi ve kredi limitinin aşılmaması ayrıca veritabanı kısıtlarıyla da güvence altındadır.
+
+## Veri üretimi
+
+`backend/uretici.py` bütün bankayı tek bir tohumdan üretir; aynı tohum her seferinde aynı sonucu verir.
+
+- **Müşteriler:** 1.000 kişi. Ad, soyad ve şehir listelerden rastgele birleştirilir. Beş profil vardır: öğrenci, beyaz yaka, mavi yaka, esnaf ve emekli. Gelir, harcama sıklığı, kategori alışkanlıkları ve kredi kartı sahipliği profile göre değişir.
+- **Düzenli olaylar:** maaş ve emekli maaşı belirli günlerde yatar, esnaf haftalık gelir alır, öğrenciye ailesinden harçlık gelir. Fatura ve kira ayın belirli günlerinde ödenir; doğalgaz faturası kışın artar.
+- **Kart harcamaları:** kategoriye göre tutar (lognormal dağılım) ve saat dağılımı kullanılır; hafta sonu farkı vardır.
+- **Tanıdık ağı:** müşteriler aile, arkadaş, iş arkadaşı ve ev sahibi ilişkileriyle birbirine bağlıdır. Havaleler çoğunlukla bu ağ içinde olur.
+- **Kartlar:** süresi dolan kartlar yenilenir, kaybolan kartlar kapatılıp yenisi verilir.
+- **Kasıtlı uygunsuz işlemler:** uyarı akışı boş kalmasın diye küçük bir oranda üretilir. Örnekler: gece yüksek tutarlı alışveriş, kısa sürede art arda harcama, olağandışı büyük ödeme, eski kartla deneme.
+
+Bir yıllık geçmiş yaklaşık 650 bin işlem üretir. Bunların yaklaşık %2'si reddedilir, %1,3'ü uyarı alır. Veritabanı yaklaşık 180 MB tutar ve üretimi birkaç dakika sürer.
+
+**Kurgusal veri biçimleri:**
+- Hesap numaraları `SIM-1000-000123` biçimindedir; gerçek bir IBAN'a benzemez.
+- Kart numaraları 9 ile başlar ve Luhn kontrolünden bilerek geçmez.
+- İş yerleri genel kelimelerden türetilir; fatura kurumları "Örnek …" adını taşır, işverenler sektör adıyla temsil edilir.
+
+## Canlı simülasyon ve kalıcılık
+
+- Geçmiş, Docker imajı derlenirken bir kez üretilir. Geçmişin bittiği an sabittir (`uretici.py` içindeki `VARSAYILAN_BASLANGIC`).
+- Sunucu her açılışta bu dosyanın bir kopyasıyla başlar, aradaki süreyi bellekte işleyerek şimdiye yetişir, sonra gerçek zamanla devam eder.
+- Ziyaretçi olayları (müşteri açma, havale, kart harcaması, kart durumu…) bir **olay günlüğüne** yazılır. Yeniden açılışta bu olaylar simülasyonun kendi olaylarıyla zaman sırasına göre yeniden oynatılır.
+- Planlama ve uygulama tekrarlanabilir olduğu için sonuç, sunucu hiç kapanmamış gibi aynı çıkar. Bu, testlerle denetlenir.
+- **Olay günlüğünün yeri:** `DATABASE_URL` tanımlıysa günlük Postgres'te tutulur (ör. Neon). Tanımlı değilse yerel bir SQLite dosyası kullanılır.
+- **Kişisel veri tutulmaz:** ziyaretçinin anahtarı tarayıcısında saklanır; sunucu yalnızca anahtarın SHA-256 özetini tutar.
+
+## Teknoloji
+
+- **Frontend:** React 19, Vite 8, Tailwind CSS 4, React Router 8, Recharts, Vitest
+- **Backend:** Python 3.12, FastAPI, SQLite (WAL), psycopg (olay günlüğü için Postgres), unittest
+- **Yayın:** tek Docker imajı (arayüz derlenir, FastAPI hem API'yi hem arayüzü sunar) ve Render Blueprint (`render.yaml`)
+
+## Geliştirme
+
+```bash
+# Backend
+cd backend
+pip install -r requirements.txt
+python uretici.py                          # 1.000 müşteri, 365 gün (birkaç dakika)
+python uretici.py --musteri 100 --gun 60   # hızlı deneme için küçük dünya
+python -m uvicorn main:app --reload
+
+# Frontend (ayrı terminalde)
+cd frontend
+npm install
+npm run dev    # /api istekleri 8000 portundaki backend'e yönlendirilir
+```
+
+## Testler
+
+```bash
+cd backend && python -m unittest discover
+cd frontend && npm run lint && npm test && npm run build
+```
+
+Backend testleri şunları denetler:
+- işlem motorunun her kuralını
+- defterin tutarlılığını
+- üreticinin tekrarlanabilirliğini
+- simülasyonun saat nasıl ilerletilirse ilerletilsin aynı sonucu verdiğini
+- sunucu yeniden açıldığında ziyaretçi işlemlerinin birebir geri geldiğini
+- API uçlarını
+
+Postgres günlüğünün testi yalnızca `TEST_DATABASE_URL` verilirse çalışır.
+
+## Yayın (Render ve Neon)
+
+1. Neon'da ücretsiz bir Postgres projesi aç ve bağlantı adresini (`postgresql://…?sslmode=require`) kopyala.
+2. Render'da **New → Blueprint** ile bu depoyu seç. `render.yaml` servisi tanımlar.
+3. `DATABASE_URL` alanına Neon bağlantı adresini gir. Boş bırakılırsa ziyaretçi işlemleri sunucu her yeniden açıldığında sıfırlanır.
+4. İlk derleme, bir yıllık geçmişi ürettiği için birkaç dakika sürer.
+
+Render'ın ücretsiz planında site 15 dakika ziyaret olmazsa uyur. İlk açılışta sunucu aradaki süreyi işleyerek yetişir; bu sırada sayfalar açılır ama ziyaretçi işlemleri birkaç saniye bekletilir.
+
+## Yatırım hesabı bağlantısı
+
+`frontend/src/disHesap.js`, ayrı çalışan bir yatırım platformuyla para aktarımı için mesaj biçimini ve adres denetimini tanımlar. İki site tarayıcıda açılır pencere ve `postMessage` ile konuşur. Platformun adresi derlemede `VITE_YATIRIM_PLATFORMU_ADRESI` ile verilir; verilmezse yatırım hesabı "bağlı değil" olarak görünür.
+
+## Yasal bildirim
+
+- Bu proje eğitim amaçlı, ticari olmayan bir simülasyondur. Bankacılık hizmeti sunmaz, mevduat kabul etmez, ödeme işlemi yapmaz.
+- Uygulamadaki bütün kişiler, hesaplar, kartlar, iş yerleri ve kurumlar kurgusaldır. Gerçek kişi veya kurumlarla benzerlik tesadüfidir.
+- Ziyaretçilerden kişisel veri istenmez ve toplanmaz.
+- Site arama motorlarına kapalıdır (`robots.txt` ve `noindex`).

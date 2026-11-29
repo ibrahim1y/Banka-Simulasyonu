@@ -11,6 +11,8 @@ import sorgular
 from veritabani import ISLEM_TURLERI, KARARLAR, IS_YERI_KATEGORILERI
 
 router = APIRouter(prefix="/api")
+# Canlı akışa yeni bağlanan istemciye gönderilen son işlem sayısı.
+AKIS_ILK_ISLEM = 15
 
 
 def simulasyon(request: Request):
@@ -100,7 +102,9 @@ async def get_akis(request: Request, sim=Depends(simulasyon), son: int | None = 
     async def uret():
         db = sorgular.okuma_baglantisi(yol)
         try:
-            son_id = son if son is not None else db.execute("SELECT COALESCE(MAX(id), 0) FROM islemler").fetchone()[0]
+            # Başlangıç noktası verilmezse akış son birkaç işlemle başlar, ekran boş açılmaz.
+            son_id = son if son is not None else max(
+                db.execute("SELECT COALESCE(MAX(id), 0) FROM islemler").fetchone()[0] - AKIS_ILK_ISLEM, 0)
             yield "retry: 3000\n\n"
             sessiz = 0
             while not await request.is_disconnected():

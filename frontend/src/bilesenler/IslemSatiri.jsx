@@ -5,7 +5,9 @@ import { KararRozeti } from './ortak.jsx';
 // Bir işlemin liste satırı.
 // musteriId verilirse işlem o müşterinin gözünden gösterilir (gelen/giden, karşı taraf).
 // Verilmezse banka panelindeki gibi gönderen ve alan birlikte gösterilir.
-export default function IslemSatiri({ islem, musteriId, yeni = false }) {
+// onSec verilirse satır tıklanabilir olur (ör. panelde işlemin müşterisini açmak için).
+// ayrintili verilirse kural adları yerine kuralların açıklama mesajları gösterilir.
+export default function IslemSatiri({ islem, musteriId, yeni = false, onSec, ayrintili = false }) {
   const yon = musteriId === undefined ? 'DIS' : islemYonu(islem, musteriId);
   const karsiTaraf = yon === 'GELEN' ? islem.gonderen.ad : islem.alan.ad;
   const isaret = yon === 'GIDEN' ? '−' : yon === 'GELEN' ? '+' : '';
@@ -22,7 +24,17 @@ export default function IslemSatiri({ islem, musteriId, yeni = false }) {
   ].filter(Boolean);
 
   return (
-    <li className={`flex items-start justify-between gap-3 py-2.5 ${yeni ? 'icerik-gecisi' : ''}`}>
+    <li
+      className={`flex items-start justify-between gap-3 py-2.5 ${yeni ? 'icerik-gecisi' : ''} ${
+        onSec ? 'cursor-pointer rounded px-1 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none dark:hover:bg-slate-800/50 dark:focus:bg-slate-800/50' : ''
+      }`}
+      {...(onSec && {
+        role: 'button',
+        tabIndex: 0,
+        onClick: onSec,
+        onKeyDown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onSec()),
+      })}
+    >
       <div className="min-w-0">
         <p className="truncate text-sm font-medium">
           {musteriId === undefined ? (
@@ -41,7 +53,7 @@ export default function IslemSatiri({ islem, musteriId, yeni = false }) {
         </p>
         {islem.uyarilar.length > 0 && (
           <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-300">
-            {islem.uyarilar.map((u) => etiket(KURALLAR, u.kural)).join(', ')}
+            {ayrintili ? islem.uyarilar.map((u) => u.mesaj).join(' · ') : islem.uyarilar.map((u) => etiket(KURALLAR, u.kural)).join(', ')}
           </p>
         )}
       </div>

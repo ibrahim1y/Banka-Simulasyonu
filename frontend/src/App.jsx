@@ -1,9 +1,13 @@
+import { lazy, Suspense } from 'react';
 import { NavLink, Outlet, Route, Routes } from 'react-router';
 import AltBilgi from './bilesenler/AltBilgi.jsx';
 import SimulasyonBandi from './bilesenler/SimulasyonBandi.jsx';
-import BankaPaneli from './sayfalar/BankaPaneli.jsx';
 import Hesabim from './sayfalar/Hesabim.jsx';
 import SayfaBulunamadi from './sayfalar/SayfaBulunamadi.jsx';
+import { Yukleniyor } from './bilesenler/ortak.jsx';
+
+// Panel grafik kütüphanesini kullandığı için ayrı parça olarak, açıldığında yüklenir.
+const BankaPaneli = lazy(() => import('./sayfalar/BankaPaneli.jsx'));
 
 // Uygulamanın iki ana bölümü var: ziyaretçinin kendi sanal müşterisi (Hesabım) ve bütün bankanın akışı (Banka Paneli).
 const BAGLANTILAR = [
@@ -36,7 +40,9 @@ function Yerlesim() {
         </div>
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
-        <Outlet />
+        <Suspense fallback={<Yukleniyor />}>
+          <Outlet />
+        </Suspense>
       </main>
       <AltBilgi />
     </div>

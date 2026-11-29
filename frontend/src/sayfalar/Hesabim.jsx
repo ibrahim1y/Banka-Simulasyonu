@@ -120,7 +120,7 @@ export default function Hesabim() {
       </div>
       {hata && <HataKutusu mesaj={hata} tekrarDene={yenile} />}
       <div className="grid gap-4 lg:grid-cols-3">
-        <div className="space-y-4 lg:col-span-2">
+        <div className="min-w-0 space-y-4 lg:col-span-2">
           <Hesaplarim hesaplar={ben.hesaplar} />
           <IslemFormlari ben={ben} yenile={yenile} />
           <Hareketler
@@ -131,7 +131,7 @@ export default function Hesabim() {
             yukleniyor={eskilerYukleniyor}
           />
         </div>
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <Kartlarim kartlar={ben.kartlar} yenile={yenile} />
           <Kutu baslik="Tanıdıklarım">
             <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">

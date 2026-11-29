@@ -1,0 +1,183 @@
+# Bankanın SQLite veritabanı şeması ve bağlantı ayarları.
+#
+# Temel kurallar:
+# - Tutarlar tam sayı kuruş olarak tutulur (150000 = 1.500,00 TL).
+# - Zamanlar UTC Unix saniyesi olarak tutulur; ekranda İstanbul saatine çevrilir.
+# - Her para hareketi çift taraflı kaydedilir: bir işlemin kayıtlarının toplamı her zaman sıfırdır.
+#   Paranın nereden geldiği ve nereye gittiği bu sayede her an izlenebilir.
+# - Hesap bakiyesi kayıtlardan hesaplanabilir. Hız için hesaplar tablosunda da tutulur;
+#   ikisinin her zaman eşit olması işlem motorunun sorumluluğundadır ve testlerle denetlenir.
+import sqlite3
+from pathlib import Path
+
+# Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
+SEMA_SURUMU = 1
+
+# Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
+SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
+HESAP_TURLERI = ("VADESIZ", "KREDI_KARTI", "IS_YERI", "SISTEM")
+KART_TURLERI = ("BANKA", "KREDI")
+KART_DURUMLARI = ("AKTIF", "BLOKE")
+MUSTERI_PROFILLERI = ("OGRENCI", "BEYAZ_YAKA", "MAVI_YAKA", "ESNAF", "EMEKLI")
+ISLEM_TURLERI = ("ACILIS", "MAAS", "KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "KREDI_KARTI_ODEME")
+KARARLAR = ("ONAY", "UYARI", "RET")
+ISLEM_KAYNAKLARI = ("SIMULASYON", "ZIYARETCI")
+UYARI_SEVIYELERI = ("UYARI", "RET")
+ILISKI_TURLERI = ("AILE", "ARKADAS", "EV_SAHIBI", "IS_ARKADASI")
+IS_YERI_KATEGORILERI = ("MARKET", "AKARYAKIT", "RESTORAN", "GIYIM", "E_TICARET", "ULASIM", "EGLENCE", "SAGLIK", "FATURA")
+
+
+def _secenekler(degerler: tuple[str, ...]) -> str:
+    return ", ".join(f"'{d}'" for d in degerler)
+
+
+SEMA = f"""
+-- Sanal müşteriler. Bütün kişiler kurgusaldır; kimlik numarası, telefon veya adres tutulmaz.
+-- Ziyaretçiye açılan müşterilerde tarayıcıdaki rastgele anahtarın yalnızca özeti (hash) saklanır.
+CREATE TABLE IF NOT EXISTS musteriler (
+    id INTEGER PRIMARY KEY,
+    ad TEXT NOT NULL,
+    soyad TEXT NOT NULL,
+    sehir TEXT NOT NULL,
+    dogum_yili INTEGER NOT NULL CHECK (dogum_yili BETWEEN 1900 AND 2100),
+    profil TEXT NOT NULL CHECK (profil IN ({_secenekler(MUSTERI_PROFILLERI)})),
+    ziyaretci_anahtar_ozeti TEXT UNIQUE,
+    olusturma INTEGER NOT NULL
+);
+
+-- Paranın durduğu her yer bir hesaptır: müşteri hesapları, iş yerlerinin hesapları ve
+-- maaşı ödeyen işverenler gibi bankanın dışını temsil eden sistem hesapları.
+-- alt_sinir_kurus, bakiyenin inebileceği en düşük değerdir: vadesiz hesapta 0, kredi kartında eksi limit.
+-- Boş olması, bakiyenin sınırsız olduğu anlamına gelir (sistem hesapları).
+CREATE TABLE IF NOT EXISTS hesaplar (
+    id INTEGER PRIMARY KEY,
+    numara TEXT NOT NULL UNIQUE CHECK (numara LIKE 'SIM-%'),
+    ad TEXT NOT NULL,
+    tur TEXT NOT NULL CHECK (tur IN ({_secenekler(HESAP_TURLERI)})),
+    sahip_turu TEXT NOT NULL CHECK (sahip_turu IN ({_secenekler(SAHIP_TURLERI)})),
+    musteri_id INTEGER REFERENCES musteriler(id),
+    bakiye_kurus INTEGER NOT NULL DEFAULT 0,
+    alt_sinir_kurus INTEGER,
+    acilis INTEGER NOT NULL,
+    CHECK ((sahip_turu = 'MUSTERI') = (musteri_id IS NOT NULL)),
+    CHECK (alt_sinir_kurus IS NULL OR bakiye_kurus >= alt_sinir_kurus)
+);
+CREATE INDEX IF NOT EXISTS hesaplar_musteri ON hesaplar(musteri_id);
+
+-- Banka kartı vadesiz hesaba, kredi kartı kendi kredi kartı hesabına bağlıdır.
+-- Kart numaraları gerçek kartlarla karışmasın diye Luhn kontrolünden bilerek geçmeyecek biçimde üretilir.
+CREATE TABLE IF NOT EXISTS kartlar (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),
+    tur TEXT NOT NULL CHECK (tur IN ({_secenekler(KART_TURLERI)})),
+    numara TEXT NOT NULL UNIQUE CHECK (length(numara) = 16 AND numara NOT GLOB '*[^0-9]*'),
+    son_kullanma TEXT NOT NULL CHECK (son_kullanma GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
+    gunluk_limit_kurus INTEGER NOT NULL CHECK (gunluk_limit_kurus > 0),
+    durum TEXT NOT NULL DEFAULT 'AKTIF' CHECK (durum IN ({_secenekler(KART_DURUMLARI)}))
+);
+CREATE INDEX IF NOT EXISTS kartlar_musteri ON kartlar(musteri_id);
+
+-- Kurgusal iş yerleri. Kartla yapılan harcamalar bu iş yerlerinin hesaplarına gider.
+CREATE TABLE IF NOT EXISTS is_yerleri (
+    id INTEGER PRIMARY KEY,
+    ad TEXT NOT NULL,
+    kategori TEXT NOT NULL CHECK (kategori IN ({_secenekler(IS_YERI_KATEGORILERI)})),
+    sehir TEXT NOT NULL,
+    hesap_id INTEGER NOT NULL UNIQUE REFERENCES hesaplar(id)
+);
+
+-- Müşteriler arasındaki tanıdıklık. Havaleler çoğunlukla bu ağ içinde olur.
+CREATE TABLE IF NOT EXISTS tanidiklar (
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    tanidik_id INTEGER NOT NULL REFERENCES musteriler(id),
+    iliski TEXT NOT NULL CHECK (iliski IN ({_secenekler(ILISKI_TURLERI)})),
+    PRIMARY KEY (musteri_id, tanidik_id),
+    CHECK (musteri_id <> tanidik_id)
+);
+
+-- Her işlem denemesi, sonucu ne olursa olsun buraya yazılır. Reddedilen işlemler de kayıtta kalır.
+-- musteri_id işlemi başlatan müşteridir; maaş gibi bankanın dışından gelen işlemlerde boştur.
+CREATE TABLE IF NOT EXISTS islemler (
+    id INTEGER PRIMARY KEY,
+    zaman INTEGER NOT NULL,
+    tur TEXT NOT NULL CHECK (tur IN ({_secenekler(ISLEM_TURLERI)})),
+    kaynak TEXT NOT NULL CHECK (kaynak IN ({_secenekler(ISLEM_KAYNAKLARI)})),
+    musteri_id INTEGER REFERENCES musteriler(id),
+    gonderen_hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),
+    alan_hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),
+    kart_id INTEGER REFERENCES kartlar(id),
+    is_yeri_id INTEGER REFERENCES is_yerleri(id),
+    tutar_kurus INTEGER NOT NULL CHECK (tutar_kurus > 0),
+    aciklama TEXT NOT NULL,
+    karar TEXT NOT NULL CHECK (karar IN ({_secenekler(KARARLAR)})),
+    CHECK (gonderen_hesap_id <> alan_hesap_id),
+    CHECK ((tur = 'KART_HARCAMA') = (kart_id IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS islemler_zaman ON islemler(zaman);
+CREATE INDEX IF NOT EXISTS islemler_musteri_zaman ON islemler(musteri_id, zaman);
+CREATE INDEX IF NOT EXISTS islemler_gonderen_zaman ON islemler(gonderen_hesap_id, zaman);
+CREATE INDEX IF NOT EXISTS islemler_alan_zaman ON islemler(alan_hesap_id, zaman);
+CREATE INDEX IF NOT EXISTS islemler_kart_zaman ON islemler(kart_id, zaman) WHERE kart_id IS NOT NULL;
+
+-- Çift taraflı kayıt defteri. Onaylanan her işlem en az iki kayıt üretir:
+-- gönderen hesaba eksi, alan hesaba artı tutar. Reddedilen işlemin kaydı olmaz.
+CREATE TABLE IF NOT EXISTS kayitlar (
+    id INTEGER PRIMARY KEY,
+    islem_id INTEGER NOT NULL REFERENCES islemler(id),
+    hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),
+    tutar_kurus INTEGER NOT NULL CHECK (tutar_kurus <> 0),
+    zaman INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS kayitlar_hesap_zaman ON kayitlar(hesap_id, zaman);
+CREATE INDEX IF NOT EXISTS kayitlar_islem ON kayitlar(islem_id);
+
+-- Uygunluk kurallarına takılan işlemler. Bir işlem birden fazla kurala takılabilir.
+-- RET seviyesindeki bir sonuç işlemi durdurur, UYARI seviyesindeki işlemin geçmesine izin verir ama işaretler.
+CREATE TABLE IF NOT EXISTS uyarilar (
+    id INTEGER PRIMARY KEY,
+    islem_id INTEGER NOT NULL REFERENCES islemler(id),
+    kural TEXT NOT NULL,
+    seviye TEXT NOT NULL CHECK (seviye IN ({_secenekler(UYARI_SEVIYELERI)})),
+    mesaj TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS uyarilar_islem ON uyarilar(islem_id);
+
+-- Müşterinin ekranında görünen bildirimler (gelen para, reddedilen işlem, olağandışı işlem uyarısı).
+CREATE TABLE IF NOT EXISTS bildirimler (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    islem_id INTEGER REFERENCES islemler(id),
+    zaman INTEGER NOT NULL,
+    mesaj TEXT NOT NULL,
+    okundu INTEGER NOT NULL DEFAULT 0 CHECK (okundu IN (0, 1))
+);
+CREATE INDEX IF NOT EXISTS bildirimler_musteri_zaman ON bildirimler(musteri_id, zaman);
+"""
+
+
+class SemaSurumuHatasi(RuntimeError):
+    """Veritabanı dosyası farklı bir şema sürümüyle kurulmuşsa fırlatılır."""
+
+
+def baglan(yol: str | Path = ":memory:") -> sqlite3.Connection:
+    """Veritabanına bağlanır ve şemayı kurar. Yol verilmezse bellekte geçici bir veritabanı açılır (testler için)."""
+    baglanti = sqlite3.connect(yol, check_same_thread=False)
+    baglanti.row_factory = sqlite3.Row
+    # SQLite yabancı anahtar denetimini varsayılan olarak kapalı başlatır, her bağlantıda açılmalı.
+    baglanti.execute("PRAGMA foreign_keys = ON")
+    if str(yol) != ":memory:":
+        # Dosya veritabanında okuma ve yazma birbirini beklemesin diye WAL günlüğü kullanılır.
+        baglanti.execute("PRAGMA journal_mode = WAL")
+    semayi_kur(baglanti)
+    return baglanti
+
+
+def semayi_kur(baglanti: sqlite3.Connection) -> None:
+    """Tablolar yoksa oluşturur. Birden fazla kez çağrılması zararsızdır."""
+    surum = baglanti.execute("PRAGMA user_version").fetchone()[0]
+    if surum not in (0, SEMA_SURUMU):
+        raise SemaSurumuHatasi(f"Veritabanı şema sürümü {surum}, beklenen {SEMA_SURUMU}")
+    with baglanti:
+        baglanti.executescript(SEMA)
+        baglanti.execute(f"PRAGMA user_version = {SEMA_SURUMU}")

@@ -1,0 +1,142 @@
+# Veritabanı şemasının testleri. Kısıtların hatalı veriyi veritabanı düzeyinde durdurduğu denetlenir.
+import os
+import sqlite3
+import tempfile
+import unittest
+
+import veritabani
+
+ZAMAN = 1_767_225_600  # 2026-01-01 00:00 UTC
+
+
+class SemaTestleri(unittest.TestCase):
+    def setUp(self):
+        self.db = veritabani.baglan()
+        self.musteri = self._musteri()
+        self.vadesiz = self._hesap("SIM-0001-0001", "VADESIZ", musteri_id=self.musteri, alt_sinir=0)
+        self.isveren = self._hesap("SIM-9000-0001", "SISTEM", sahip_turu="SISTEM")
+
+    def tearDown(self):
+        self.db.close()
+
+    def _musteri(self, anahtar_ozeti=None):
+        return self.db.execute(
+            "INSERT INTO musteriler (ad, soyad, sehir, dogum_yili, profil, ziyaretci_anahtar_ozeti, olusturma)"
+            " VALUES ('Deniz', 'Kaya', 'İzmir', 1990, 'BEYAZ_YAKA', ?, ?)",
+            (anahtar_ozeti, ZAMAN),
+        ).lastrowid
+
+    def _hesap(self, numara, tur, sahip_turu="MUSTERI", musteri_id=None, alt_sinir=None, bakiye=0):
+        return self.db.execute(
+            "INSERT INTO hesaplar (numara, ad, tur, sahip_turu, musteri_id, bakiye_kurus, alt_sinir_kurus, acilis)"
+            " VALUES (?, 'Hesap', ?, ?, ?, ?, ?, ?)",
+            (numara, tur, sahip_turu, musteri_id, bakiye, alt_sinir, ZAMAN),
+        ).lastrowid
+
+    def _islem(self, **degisen):
+        alanlar = {
+            "zaman": ZAMAN, "tur": "MAAS", "kaynak": "SIMULASYON", "musteri_id": None,
+            "gonderen_hesap_id": self.isveren, "alan_hesap_id": self.vadesiz, "kart_id": None,
+            "tutar_kurus": 100, "aciklama": "Maaş", "karar": "ONAY",
+        }
+        alanlar.update(degisen)
+        sutunlar = ", ".join(alanlar)
+        yerler = ", ".join("?" for _ in alanlar)
+        return self.db.execute(f"INSERT INTO islemler ({sutunlar}) VALUES ({yerler})", tuple(alanlar.values())).lastrowid
+
+    def test_butun_tablolar_kurulur(self):
+        tablolar = {s[0] for s in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertEqual(
+            tablolar,
+            {"musteriler", "hesaplar", "kartlar", "is_yerleri", "tanidiklar", "islemler", "kayitlar", "uyarilar", "bildirimler"},
+        )
+
+    def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], veritabani.SEMA_SURUMU)
+        veritabani.semayi_kur(self.db)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM musteriler").fetchone()[0], 1)
+
+    def test_farkli_sema_surumu_reddedilir(self):
+        self.db.execute("PRAGMA user_version = 99")
+        with self.assertRaises(veritabani.SemaSurumuHatasi):
+            veritabani.semayi_kur(self.db)
+
+    def test_yabanci_anahtar_denetimi_acik(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._hesap("SIM-0001-0002", "VADESIZ", musteri_id=999, alt_sinir=0)
+
+    def test_vadesiz_hesap_eksiye_dusemez(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE hesaplar SET bakiye_kurus = -1 WHERE id = ?", (self.vadesiz,))
+
+    def test_kredi_karti_limitine_kadar_eksiye_iner(self):
+        kredi = self._hesap("SIM-0001-0003", "KREDI_KARTI", musteri_id=self.musteri, alt_sinir=-50_000)
+        self.db.execute("UPDATE hesaplar SET bakiye_kurus = -50000 WHERE id = ?", (kredi,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE hesaplar SET bakiye_kurus = -50001 WHERE id = ?", (kredi,))
+
+    def test_sistem_hesabi_sinirsizdir(self):
+        self.db.execute("UPDATE hesaplar SET bakiye_kurus = -999999999 WHERE id = ?", (self.isveren,))
+
+    def test_hesap_sahibi_tutarli_olmali(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._hesap("SIM-0001-0004", "VADESIZ", sahip_turu="MUSTERI", musteri_id=None)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._hesap("SIM-9000-0002", "SISTEM", sahip_turu="SISTEM", musteri_id=self.musteri)
+
+    def test_hesap_numarasi_gercek_iban_bicimine_benzemez(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._hesap("TR000000000000000000000000", "VADESIZ", musteri_id=self.musteri, alt_sinir=0)
+
+    def test_tanimsiz_degerler_reddedilir(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._hesap("SIM-0001-0005", "ALTIN", musteri_id=self.musteri)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._islem(karar="BELKI")
+
+    def test_kart_numarasi_16_rakam_olmali(self):
+        ekle = "INSERT INTO kartlar (musteri_id, hesap_id, tur, numara, son_kullanma, gunluk_limit_kurus) VALUES (?, ?, 'BANKA', ?, '2029-08', 1000)"
+        self.db.execute(ekle, (self.musteri, self.vadesiz, "1234567812345678"))
+        for hatali in ("123456781234567", "12345678123456AB", "1234 5678 1234 5"):
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(ekle, (self.musteri, self.vadesiz, hatali))
+
+    def test_islem_tutari_pozitif_ve_hesaplar_farkli_olmali(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._islem(tutar_kurus=0)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._islem(alan_hesap_id=self.isveren)
+
+    def test_kart_harcamasinda_kart_zorunlu(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._islem(tur="KART_HARCAMA")
+
+    def test_ziyaretci_anahtari_tekildir(self):
+        self._musteri("ozet-1")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._musteri("ozet-1")
+
+    def test_musteri_kendisiyle_tanidik_olamaz(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO tanidiklar VALUES (?, ?, 'AILE')", (self.musteri, self.musteri))
+
+    def test_kayit_tutari_sifir_olamaz(self):
+        islem = self._islem()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO kayitlar (islem_id, hesap_id, tutar_kurus, zaman) VALUES (?, ?, 0, ?)", (islem, self.vadesiz, ZAMAN))
+
+
+class DosyaVeritabaniTestleri(unittest.TestCase):
+    def test_dosya_veritabani_wal_ile_acilir_ve_yeniden_acilabilir(self):
+        with tempfile.TemporaryDirectory() as klasor:
+            yol = os.path.join(klasor, "banka.sqlite")
+            db = veritabani.baglan(yol)
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            db.close()
+            db = veritabani.baglan(yol)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], veritabani.SEMA_SURUMU)
+            db.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,11 +9,13 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+import api_panel
 import koruma
 from simulasyon import Simulasyon, calisma_kopyasi_ac
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
 gunluk = logging.getLogger("banka")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 BACKEND_KLASORU = Path(__file__).resolve().parent
 # Derlemede üretilen temel veritabanı ve sunucunun üzerinde çalıştığı kopyası.
@@ -29,10 +31,12 @@ async def omur(app: FastAPI):
     if TEMEL_VERITABANI.exists():
         db = calisma_kopyasi_ac(TEMEL_VERITABANI, CALISMA_VERITABANI)
         simulasyon = Simulasyon(db)
-        simulasyon.baslat()
+        # Açılıştaki yetişme bellekte yapılır, birkaç kat daha hızlıdır.
+        simulasyon.baslat(bellekte=True)
     else:
         gunluk.warning("%s bulunamadı; önce 'python uretici.py' ile geçmişi üretin", TEMEL_VERITABANI)
     app.state.simulasyon = simulasyon
+    app.state.veritabani_yolu = CALISMA_VERITABANI
     yield
     if simulasyon is not None:
         simulasyon.durdur()
@@ -60,6 +64,10 @@ async def koruma_katmani(request: Request, call_next):
 @app.get("/api/saglik")
 def get_saglik():
     return {"durum": "ok"}
+
+
+# Banka paneli ve canlı akış uçları.
+app.include_router(api_panel.router)
 
 
 # Tanımsız API adresleri arayüz sayfasına düşmesin, açık bir 404 dönsün.

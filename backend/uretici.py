@@ -661,8 +661,9 @@ def dosyaya_yaz(db: sqlite3.Connection, yol: Path) -> None:
     for ek in ("", "-wal", "-shm"):
         Path(str(yol) + ek).unlink(missing_ok=True)
     hedef = sqlite3.connect(yol)
+    # Temel dosya yalnızca okunur ve kopyalanır; WAL günlüğüne gerek yoktur. Çalışma kopyası kendi WAL ayarını yapar.
     db.backup(hedef)
-    hedef.execute("PRAGMA journal_mode = WAL")
+    hedef.execute("PRAGMA journal_mode = DELETE")
     hedef.close()
 
 

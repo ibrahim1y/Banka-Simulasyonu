@@ -15,6 +15,9 @@ venv/
 *.sqlite
 *.sqlite3
 *.db
+# SQLite'ın WAL günlük dosyaları
+*.sqlite-wal
+*.sqlite-shm
 
 # İşletim sistemi dosyaları
 .DS_Store

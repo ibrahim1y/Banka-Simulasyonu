@@ -1,19 +1,9 @@
-# Sunucu testleri. Derlenmiş arayüz yerine geçici klasördeki sahte dosyalar kullanılır.
-import os
-import tempfile
+# Sunucu testleri. Derlenmiş arayüz yerine geçici klasördeki sahte dosyalar kullanılır (bkz. deneme_ortami).
 import unittest
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-# main modülü yüklenirken arayüz klasörüne bakar, bu yüzden ortam değişkeni içe aktarmadan önce ayarlanır.
-_gecici = tempfile.TemporaryDirectory()
-_klasor = Path(_gecici.name)
-(_klasor / "index.html").write_text("<!doctype html><title>Banka Simülasyonu</title>", encoding="utf-8")
-(_klasor / "assets").mkdir()
-(_klasor / "assets" / "uygulama.js").write_text("console.log('ok')", encoding="utf-8")
-os.environ["ARAYUZ_KLASORU"] = str(_klasor)
-
+import deneme_ortami  # noqa: F401  # main'den önce yüklenmeli
 import koruma  # noqa: E402
 import main  # noqa: E402
 

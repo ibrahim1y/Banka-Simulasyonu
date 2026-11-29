@@ -133,7 +133,7 @@ class Simulasyon:
                 self.db.execute("INSERT OR REPLACE INTO simulasyon_durumu VALUES ('son_islenen_zaman', ?)", (str(self.imlec),))
         return islenen
 
-    def yetis(self, adim: int = 6 * 3600) -> None:
+    def yetis(self, adim: int = 6 * 3600, hazir_yap: bool = True) -> None:
         """Kayıtlı ziyaretçi olaylarını yeniden oynatarak şimdiki zamana yetişir.
         Kilit küçük adımlarla bırakılır ki bu sırada okuma istekleri beklemesin."""
         baslangic_imleci, bas = self.imlec, time.monotonic()
@@ -146,7 +146,7 @@ class Simulasyon:
         self._parca_parca_ilerle(int(self.saat()), adim)
         with self.kilit:
             self.ilerle(int(self.saat()))
-            self.hazir = True
+            self.hazir = self.hazir or hazir_yap
         gunluk.info("Simülasyon %.1f günlük süreye %d ziyaretçi olayıyla %.1f sn'de yetişti",
                     (self.imlec - baslangic_imleci) / GUN, len(olaylar), time.monotonic() - bas)
 
@@ -155,14 +155,45 @@ class Simulasyon:
             with self.kilit:
                 self.ilerle(self.imlec + adim)
 
+    def _veritabanini_degistir(self, db: sqlite3.Connection) -> None:
+        self.db = db
+        self.motor.db = db
+        self.planlayici.db = db
+        self.uygulayici.db = db
+
+    def bellekte_yetis(self) -> None:
+        """Yetişmeyi veritabanının bellekteki bir kopyası üzerinde yapar, bitince sonucu tek seferde dosyaya yazar.
+        Dosyada her işlemin ayrı kaydedilmesi yetişmeyi birkaç kat yavaşlatır. Bu sırada okuma istekleri dosyadaki
+        eski durumu görür; ziyaretçi işlemleri yetişme bitene kadar kabul edilmez."""
+        disk = self.db
+        bellek = sqlite3.connect(":memory:", check_same_thread=False)
+        disk.backup(bellek)
+        bellek.row_factory = sqlite3.Row
+        bellek.execute("PRAGMA foreign_keys = ON")
+        with self.kilit:
+            self._veritabanini_degistir(bellek)
+        try:
+            self.yetis(hazir_yap=False)
+            with self.kilit:
+                self.ilerle(int(self.saat()))
+                bellek.backup(disk)
+        finally:
+            with self.kilit:
+                self._veritabanini_degistir(disk)
+            bellek.close()
+        self.hazir = True
+
     # ---------- arka plan ----------
 
-    def baslat(self, aralik: float = 2.0) -> None:
+    def baslat(self, aralik: float = 2.0, bellekte: bool = False) -> None:
         """Önce geçmişe yetişir, sonra her birkaç saniyede bir saati şimdiye getirir. Ayrı iş parçacığında çalışır."""
 
         def calis():
             try:
-                self.yetis()
+                if bellekte:
+                    self.bellekte_yetis()
+                else:
+                    self.yetis()
                 while not self._durdur.wait(aralik):
                     self.ilerle(int(self.saat()))
             except Exception:  # noqa: BLE001 - arka plan iş parçacığının sessizce ölmemesi için kaydedilir

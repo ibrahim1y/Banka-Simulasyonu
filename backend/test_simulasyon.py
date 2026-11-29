@@ -148,6 +148,29 @@ class SimulasyonTestleri(unittest.TestCase):
         self.assertTrue(sim.hazir)
         self.assertEqual(sim.imlec, saat.zaman)
 
+    def test_bellekte_yetisme_ayni_sonucu_dosyaya_yazar(self):
+        # Bellekte yetişip dosyaya yazmak, doğrudan dosyada ilerlemekle aynı sonucu vermeli.
+        saat = SahteSaat(AYAR.baslangic + GUN + 777)
+        gunluk_deposu = BellekGunlugu()
+        gunluk_deposu.ekle(AYAR.baslangic + 5_000, "TEST_HAVALE", {"tutar": 12_345})
+        dogrudan = Simulasyon(self._kopya(), gunluk_deposu, saat)
+        _test_havalesini_tanimla(dogrudan)
+        dogrudan.yetis()
+
+        bellekte = Simulasyon(self._kopya(), gunluk_deposu, saat)
+        _test_havalesini_tanimla(bellekte)
+        disk = bellekte.db
+        bellekte.bellekte_yetis()
+        self.assertTrue(bellekte.hazir)
+        self.assertIs(bellekte.db, disk)
+        self.assertEqual(bellekte.imlec, saat.zaman)
+        self.assertEqual(_ozet(disk), _ozet(dogrudan.db))
+        # yetiştikten sonra canlı akış dosya üzerinde sürer
+        saat.zaman += 3_600
+        bellekte.ilerle(int(saat.zaman))
+        dogrudan.ilerle(int(saat.zaman))
+        self.assertEqual(_ozet(disk), _ozet(dogrudan.db))
+
 
 if __name__ == "__main__":
     unittest.main()

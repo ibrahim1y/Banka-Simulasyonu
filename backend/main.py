@@ -10,8 +10,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import api_panel
+import api_ziyaretci
 import koruma
+from olay_gunlugu import gunluk_ac
 from simulasyon import Simulasyon, calisma_kopyasi_ac
+from ziyaretci import ZiyaretciServisi
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
 gunluk = logging.getLogger("banka")
@@ -21,6 +24,8 @@ BACKEND_KLASORU = Path(__file__).resolve().parent
 # Derlemede üretilen temel veritabanı ve sunucunun üzerinde çalıştığı kopyası.
 TEMEL_VERITABANI = Path(os.environ.get("TEMEL_VERITABANI", BACKEND_KLASORU / "banka.sqlite"))
 CALISMA_VERITABANI = Path(os.environ.get("CALISMA_VERITABANI", BACKEND_KLASORU / "banka-calisma.sqlite"))
+# DATABASE_URL tanımlı değilse ziyaretçi olayları bu yerel dosyada tutulur.
+YEREL_OLAY_GUNLUGU = Path(os.environ.get("OLAY_GUNLUGU", BACKEND_KLASORU / "ziyaretci-olaylari.sqlite"))
 
 
 @asynccontextmanager
@@ -28,9 +33,12 @@ async def omur(app: FastAPI):
     """Sunucu açılırken simülasyonu başlatır, kapanırken durdurur.
     Temel veritabanı yoksa (ör. geliştirmede henüz üretilmediyse) sunucu yalnızca arayüzü ve sağlık ucunu sunar."""
     simulasyon = None
+    app.state.ziyaretci = None
     if TEMEL_VERITABANI.exists():
         db = calisma_kopyasi_ac(TEMEL_VERITABANI, CALISMA_VERITABANI)
-        simulasyon = Simulasyon(db)
+        simulasyon = Simulasyon(db, gunluk_ac(YEREL_OLAY_GUNLUGU))
+        # Ziyaretçi olay türleri, günlük yeniden oynatılmadan önce tanımlanmalı.
+        app.state.ziyaretci = ZiyaretciServisi(simulasyon)
         # Açılıştaki yetişme bellekte yapılır, birkaç kat daha hızlıdır.
         simulasyon.baslat(bellekte=True)
     else:
@@ -68,6 +76,8 @@ def get_saglik():
 
 # Banka paneli ve canlı akış uçları.
 app.include_router(api_panel.router)
+# Ziyaretçinin kendi müşterisiyle kullandığı uçlar.
+app.include_router(api_ziyaretci.router)
 
 
 # Tanımsız API adresleri arayüz sayfasına düşmesin, açık bir 404 dönsün.

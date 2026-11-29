@@ -1,0 +1,216 @@
+# Ziyaretçi uçlarının ve olay günlüğünün testleri.
+import os
+import unittest
+
+from fastapi.testclient import TestClient
+
+import deneme_ortami  # noqa: F401  # main'den önce yüklenmeli
+import api_ziyaretci
+import koruma
+import main
+import ziyaretci
+from islem_motoru import GUN, tutarlilik_denetimi
+from olay_gunlugu import PostgresOlayGunlugu, SqliteOlayGunlugu
+from simulasyon import Simulasyon, calisma_kopyasi_ac
+from test_simulasyon import SahteSaat
+from test_uretici import _ozet
+from uretici import DunyaAyarlari, dosyaya_yaz, gecmisi_uret
+
+AYAR = DunyaAyarlari(musteri_sayisi=40, gecmis_gun=10)
+TL = 100
+
+
+class ZiyaretciTestleri(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temel = deneme_ortami.KLASOR / "ziyaretci-temel.sqlite"
+        db = gecmisi_uret(AYAR)
+        dosyaya_yaz(db, cls.temel)
+        db.close()
+        cls.sayac = 0
+
+    def _sunucu(self, gunluk_deposu=None, saat=None):
+        """Temel dosyanın taze kopyasıyla, sunucunun açılışta yaptığının aynısını kurar."""
+        ZiyaretciTestleri.sayac += 1
+        yol = deneme_ortami.KLASOR / f"ziyaretci-calisma{self.sayac}.sqlite"
+        sim = Simulasyon(calisma_kopyasi_ac(self.temel, yol), gunluk_deposu, saat)
+        self.addCleanup(sim.db.close)
+        servis = ziyaretci.ZiyaretciServisi(sim)
+        sim.yetis()
+        main.app.state.simulasyon = sim
+        main.app.state.ziyaretci = servis
+        main.app.state.veritabani_yolu = yol
+        return sim
+
+    def setUp(self):
+        main.hiz_siniri = koruma.HizSiniri()
+        api_ziyaretci.musteri_acma_siniri = koruma.HizSiniri(sinir=3, pencere=3600)
+        self.saat = SahteSaat(AYAR.baslangic + 10 * 3600)
+        self.gunluk_deposu = SqliteOlayGunlugu()
+        self.sim = self._sunucu(self.gunluk_deposu, self.saat)
+        self.istemci = TestClient(main.app)
+        yanit = self.istemci.post("/api/ziyaretci")
+        self.assertEqual(yanit.status_code, 201, yanit.text)
+        self.anahtar = yanit.json()["anahtar"]
+        self.basliklar = {"X-Ziyaretci-Anahtar": self.anahtar}
+        self.ben = self._al("/api/ben")
+        self.vadesiz = next(h for h in self.ben["hesaplar"] if h["tur"] == "VADESIZ")
+        self.banka_karti = next(k for k in self.ben["kartlar"] if k["tur"] == "BANKA")
+        self.kredi_karti = next(k for k in self.ben["kartlar"] if k["tur"] == "KREDI")
+        self.alici = self.sim.db.execute(
+            "SELECT h.numara, h.id FROM hesaplar h JOIN musteriler m ON m.id = h.musteri_id"
+            " WHERE h.tur = 'VADESIZ' AND m.ziyaretci_anahtar_ozeti IS NULL ORDER BY h.id LIMIT 1").fetchone()
+        self.market = self._al("/api/is-yerleri?kategori=MARKET")[0]
+
+    def tearDown(self):
+        self.assertEqual(tutarlilik_denetimi(self.sim.db), [])
+        main.app.state.simulasyon = None
+        main.app.state.ziyaretci = None
+
+    # ---------- yardımcılar ----------
+
+    def _al(self, adres, kod=200):
+        yanit = self.istemci.get(adres, headers=self.basliklar)
+        self.assertEqual(yanit.status_code, kod, yanit.text)
+        return yanit.json()
+
+    def _gonder(self, adres, govde=None, kod=200):
+        self.saat.zaman += 60
+        yanit = self.istemci.post(adres, json=govde, headers=self.basliklar)
+        self.assertEqual(yanit.status_code, kod, yanit.text)
+        return yanit.json() if yanit.content else None
+
+    def _havale(self, tutar, kod=200, **degisen):
+        govde = {"gonderen_hesap_id": self.vadesiz["id"], "alici_hesap_no": self.alici["numara"], "tutar_kurus": tutar,
+                 "aciklama": "Borç"}
+        govde.update(degisen)
+        return self._gonder("/api/ben/havale", govde, kod)
+
+    def _bakiye(self, hesap_id):
+        return self.sim.db.execute("SELECT bakiye_kurus FROM hesaplar WHERE id = ?", (hesap_id,)).fetchone()[0]
+
+    # ---------- testler ----------
+
+    def test_yeni_musteri_hazir_gelir(self):
+        self.assertEqual(self.vadesiz["bakiye_kurus"], ziyaretci.ACILIS_BAKIYESI_KURUS)
+        self.assertEqual(len(self.ben["kartlar"]), 2)
+        for kart in self.ben["kartlar"]:
+            self.assertRegex(kart["numara"], r"^•••• •••• •••• \d{4}$")
+        self.assertEqual(len(self.ben["tanidiklar"]), ziyaretci.TANIDIK_SAYISI)
+        self.assertEqual(self.ben["okunmamis_bildirim"], 1)
+        self.assertTrue(self.ben["ziyaretci"])
+        self.assertIn("Borç", self.ben["havale_aciklamalari"])
+
+    def test_anahtar_sunucuda_yalnizca_ozet_olarak_durur(self):
+        self.assertIsNone(self.sim.db.execute("SELECT 1 FROM musteriler WHERE ziyaretci_anahtar_ozeti = ?",
+                                              (self.anahtar,)).fetchone())
+        for olay in self.gunluk_deposu.olaylar(0):
+            self.assertNotIn(self.anahtar, str(olay.veri))
+
+    def test_anahtarsiz_veya_yanlis_anahtarla_erisilemez(self):
+        self.assertEqual(self.istemci.get("/api/ben").status_code, 401)
+        self.assertEqual(self.istemci.get("/api/ben", headers={"X-Ziyaretci-Anahtar": "yanlis"}).status_code, 401)
+
+    def test_havale(self):
+        sonuc = self._havale(1_500 * TL)
+        self.assertEqual(sonuc["karar"], "ONAY")
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), 23_500 * TL)
+        hareket = self._al("/api/ben/hareketler")[0]
+        self.assertEqual((hareket["tur"], hareket["tutar_kurus"], hareket["kaynak"]), ("HAVALE", 1_500 * TL, "ZIYARETCI"))
+
+    def test_yetersiz_bakiyeli_havale_reddedilir_ve_gerekcesi_doner(self):
+        sonuc = self._havale(30_000 * TL)
+        self.assertEqual(sonuc["karar"], "RET")
+        self.assertEqual([k["kural"] for k in sonuc["kural_sonuclari"]], ["YETERSIZ_BAKIYE"])
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), 25_000 * TL)
+        self.assertIn("reddedildi", self._al("/api/ben/bildirimler")[0]["mesaj"])
+
+    def test_gecersiz_havaleler(self):
+        self._havale(100, kod=422, aciklama="Serbest metin")
+        self._havale(100, kod=422, alici_hesap_no="SIM-1000-999999")
+        self._havale(100, kod=422, gonderen_hesap_id=self.alici["id"])  # başkasının hesabı
+        self._havale(0, kod=422)
+        self.assertEqual(len(self.gunluk_deposu.olaylar(0)), 1)  # yalnızca müşteri açılışı
+
+    def test_kart_harcamasi_ve_kartin_kapatilmasi(self):
+        govde = {"kart_id": self.banka_karti["id"], "is_yeri_id": self.market["id"], "tutar_kurus": 250 * TL}
+        self.assertEqual(self._gonder("/api/ben/kart-harcama", govde)["karar"], "ONAY")
+        self._gonder(f"/api/ben/kartlar/{self.banka_karti['id']}/durum", {"durum": "BLOKE"}, 204)
+        sonuc = self._gonder("/api/ben/kart-harcama", govde)
+        self.assertEqual([k["kural"] for k in sonuc["kural_sonuclari"]], ["KART_BLOKE"])
+        self._gonder(f"/api/ben/kartlar/{self.banka_karti['id']}/durum", {"durum": "AKTIF"}, 204)
+        self.assertEqual(self._gonder("/api/ben/kart-harcama", govde)["karar"], "ONAY")
+
+    def test_baskasinin_kartiyla_harcama_yapilamaz(self):
+        baska_kart = self.sim.db.execute("SELECT id FROM kartlar WHERE musteri_id = 1").fetchone()[0]
+        self._gonder("/api/ben/kart-harcama", {"kart_id": baska_kart, "is_yeri_id": self.market["id"], "tutar_kurus": 100}, 422)
+        self._gonder(f"/api/ben/kartlar/{baska_kart}/durum", {"durum": "BLOKE"}, 422)
+
+    def test_kredi_karti_harcamasi_ve_borc_odemesi(self):
+        kredi = next(h for h in self.ben["hesaplar"] if h["tur"] == "KREDI_KARTI")
+        govde = {"kart_id": self.kredi_karti["id"], "is_yeri_id": self.market["id"], "tutar_kurus": 800 * TL}
+        self.assertEqual(self._gonder("/api/ben/kart-harcama", govde)["karar"], "ONAY")
+        self.assertEqual(self._bakiye(kredi["id"]), -800 * TL)
+        self._gonder("/api/ben/kredi-karti-odeme", {"tutar_kurus": 900 * TL}, 422)
+        self.assertEqual(self._gonder("/api/ben/kredi-karti-odeme", {"tutar_kurus": 800 * TL})["karar"], "ONAY")
+        self.assertEqual(self._bakiye(kredi["id"]), 0)
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), 24_200 * TL)
+
+    def test_bildirimler_okundu(self):
+        self._gonder("/api/ben/bildirimler/okundu", None, 204)
+        self.assertEqual(self._al("/api/ben")["okunmamis_bildirim"], 0)
+
+    def test_ayni_adresten_cok_musteri_acilamaz(self):
+        self._gonder("/api/ziyaretci", None, 201)
+        self._gonder("/api/ziyaretci", None, 201)
+        self._gonder("/api/ziyaretci", None, 429)
+
+    def test_ziyaretci_siniri(self):
+        eski = ziyaretci.EN_FAZLA_ZIYARETCI
+        ziyaretci.EN_FAZLA_ZIYARETCI = 1
+        self.addCleanup(setattr, ziyaretci, "EN_FAZLA_ZIYARETCI", eski)
+        self._gonder("/api/ziyaretci", None, 422)
+
+    def test_simulasyon_hazir_degilken_503(self):
+        self.sim.hazir = False
+        self._havale(100, kod=503)
+
+    def test_sunucu_yeniden_acilinca_ziyaretci_islemleri_geri_gelir(self):
+        self._havale(1_000 * TL)
+        self._gonder("/api/ben/kart-harcama", {"kart_id": self.kredi_karti["id"], "is_yeri_id": self.market["id"],
+                                               "tutar_kurus": 333 * TL})
+        self._gonder(f"/api/ben/kartlar/{self.banka_karti['id']}/durum", {"durum": "BLOKE"}, 204)
+        self.saat.zaman += 2 * 3600
+        self.sim.ilerle(int(self.saat.zaman))
+        once = _ozet(self.sim.db)
+
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual(_ozet(yeniden.db), once)
+        self.sim = yeniden
+        # aynı anahtar yeni sunucuda da çalışır
+        self.assertEqual(self._al("/api/ben")["id"], self.ben["id"])
+
+    def test_tanidiklar_zamanla_ziyaretciye_para_gonderir(self):
+        self.saat.zaman += 120 * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+        gelen = self.sim.db.execute(
+            "SELECT COUNT(*) FROM islemler WHERE alan_hesap_id = ? AND tur = 'HAVALE' AND kaynak = 'SIMULASYON'",
+            (self.vadesiz["id"],)).fetchone()[0]
+        self.assertGreater(gelen, 0)
+
+
+@unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "TEST_DATABASE_URL tanımlı değil")
+class PostgresGunlukTestleri(unittest.TestCase):
+    """Yalnızca bir test veritabanı adresi verilirse çalışır. Tabloyu kullanmadan önce boşaltır."""
+
+    def test_ekle_ve_oku(self):
+        gunluk_deposu = PostgresOlayGunlugu(os.environ["TEST_DATABASE_URL"])
+        gunluk_deposu._calistir("TRUNCATE ziyaretci_olaylari", ())
+        gunluk_deposu.ekle(10, "A", {"x": 1, "metin": "çğü"})
+        gunluk_deposu.ekle(20, "B", {"y": 2})
+        self.assertEqual([(o.zaman, o.tur, o.veri) for o in gunluk_deposu.olaylar(10)], [(20, "B", {"y": 2})])
+        self.assertEqual(gunluk_deposu.olaylar(0)[0].veri["metin"], "çğü")
+
+
+if __name__ == "__main__":
+    unittest.main()

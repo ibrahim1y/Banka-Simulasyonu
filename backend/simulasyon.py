@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Protocol
 
 import veritabani
-from islem_motoru import GUN, IslemMotoru
+from islem_motoru import GUN, GecersizIstek, IslemMotoru
 from para import gun_baslangici
 from uretici import DunyaAyarlari, Planlayici, PlanliOlay, Uygulayici
 
@@ -142,7 +142,11 @@ class Simulasyon:
             self._parca_parca_ilerle(olay.zaman, adim)
             with self.kilit:
                 self.ilerle(olay.zaman)
-                self._ziyaretci_uygulayicilari[olay.tur](olay.zaman, olay.veri)
+                try:
+                    self._ziyaretci_uygulayicilari[olay.tur](olay.zaman, olay.veri)
+                except GecersizIstek as hata:
+                    # Günlüğe yalnızca geçerli olaylar yazılır; yine de geçersiz çıkan olay yeniden oynatmayı durdurmaz.
+                    gunluk.warning("Günlükteki %d numaralı olay atlandı: %s", olay.sira, hata)
         self._parca_parca_ilerle(int(self.saat()), adim)
         with self.kilit:
             self.ilerle(int(self.saat()))

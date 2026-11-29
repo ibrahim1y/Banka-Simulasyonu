@@ -6,3 +6,8 @@ services:
     plan: free
     healthCheckPath: /api/saglik
     autoDeploy: true
+    envVars:
+      # Ziyaretçi olay günlüğünün tutulduğu Postgres (Neon) bağlantı adresi. Depoya yazılmaz,
+      # Render panelinden girilir. Boş bırakılırsa ziyaretçi işlemleri sunucu her yeniden açıldığında sıfırlanır.
+      - key: DATABASE_URL
+        sync: false

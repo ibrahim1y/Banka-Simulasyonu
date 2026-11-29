@@ -1,0 +1,86 @@
+// Ekranda gösterilen etiketler ve biçimler. Sunucudan gelen kodlar (KART_HARCAMA, RET...) burada Türkçe metne çevrilir.
+
+const ZAMAN_BICIMI = new Intl.DateTimeFormat('tr-TR', {
+  timeZone: 'Europe/Istanbul',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+const GUN_BICIMI = new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'short' });
+
+// Sunucu zamanları UTC Unix saniyesi olarak gönderir; ekranda İstanbul saatiyle gösterilir.
+export const zamanBicimle = (saniye) => ZAMAN_BICIMI.format(new Date(saniye * 1000));
+export const gunBicimle = (saniye) => GUN_BICIMI.format(new Date(saniye * 1000));
+
+export const ISLEM_TURLERI = {
+  ACILIS: 'Hesap açılışı',
+  MAAS: 'Maaş / gelir',
+  KART_HARCAMA: 'Kartla ödeme',
+  HAVALE: 'Havale',
+  FATURA: 'Fatura',
+  KIRA: 'Kira',
+  KREDI_KARTI_ODEME: 'Kart borcu ödemesi',
+};
+
+export const KATEGORILER = {
+  MARKET: 'Market',
+  AKARYAKIT: 'Akaryakıt',
+  RESTORAN: 'Restoran',
+  GIYIM: 'Giyim',
+  E_TICARET: 'E-ticaret',
+  ULASIM: 'Ulaşım',
+  EGLENCE: 'Eğlence',
+  SAGLIK: 'Sağlık',
+  FATURA: 'Fatura',
+};
+
+export const KURALLAR = {
+  YETERSIZ_BAKIYE: 'Yetersiz bakiye',
+  KREDI_LIMITI: 'Kredi kartı limiti',
+  KART_BLOKE: 'Kapalı kart',
+  KART_SURESI_DOLMUS: 'Süresi dolmuş kart',
+  KART_GUNLUK_LIMIT: 'Kart günlük limiti',
+  HAVALE_GUNLUK_LIMIT: 'Havale günlük limiti',
+  OLAGANDISI_TUTAR: 'Olağandışı tutar',
+  SIK_ISLEM: 'Sık işlem',
+  GECE_YUKSEK_TUTAR: 'Gece yüksek tutar',
+  TEKRARLI_HAVALE: 'Tekrarlı havale',
+};
+
+export const KARARLAR = { ONAY: 'Onaylandı', UYARI: 'Uyarı', RET: 'Reddedildi' };
+
+export const PROFILLER = {
+  OGRENCI: 'Öğrenci',
+  BEYAZ_YAKA: 'Beyaz yaka',
+  MAVI_YAKA: 'Mavi yaka',
+  ESNAF: 'Esnaf',
+  EMEKLI: 'Emekli',
+};
+
+export const etiket = (sozluk, kod) => sozluk[kod] ?? kod;
+
+// Bir işlemin belirli bir müşteri açısından yönü.
+// GIDEN: parası çıktı, GELEN: parası geldi, IC: kendi hesapları arasında (ör. kart borcu ödemesi), DIS: müşteriyle ilgisi yok.
+export const islemYonu = (islem, musteriId) => {
+  const gonderen = islem.gonderen.musteri_id === musteriId;
+  const alan = islem.alan.musteri_id === musteriId;
+  if (gonderen && alan) return 'IC';
+  if (gonderen) return 'GIDEN';
+  if (alan) return 'GELEN';
+  return 'DIS';
+};
+
+// Hesabın bakiyesinden kullanılabilir tutar. Kredi kartında limitten borç düşülür.
+export const kullanilabilir = (hesap) => hesap.bakiye_kurus - (hesap.alt_sinir_kurus ?? 0);
+
+// Yenilenen listenin başına yalnızca daha önce görülmemiş (kimliği daha büyük) kayıtları ekler.
+// Kullanıcının "daha eski" diyerek yüklediği kayıtlar yenilemede kaybolmaz.
+export const yenileriBasaEkle = (onceki, yeni, enFazla = Infinity) => {
+  if (!onceki.length) return yeni.slice(0, enFazla);
+  const enBuyuk = onceki[0].id;
+  const eklenecek = yeni.filter((k) => k.id > enBuyuk);
+  return eklenecek.length ? [...eklenecek, ...onceki].slice(0, enFazla) : onceki;
+};

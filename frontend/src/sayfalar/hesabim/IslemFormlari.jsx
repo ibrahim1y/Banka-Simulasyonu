@@ -1,0 +1,264 @@
+import { useEffect, useState } from 'react';
+import { apiAl, apiGonder } from '../../api.js';
+import { KATEGORILER, kullanilabilir } from '../../bicim.js';
+import { birincilDugme, girdiSinifi, HataKutusu, Kutu, SonucKutusu } from '../../bilesenler/ortak.jsx';
+import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
+
+const SEKMELER = [
+  { kod: 'havale', ad: 'Para gönder' },
+  { kod: 'kart', ad: 'Kartla öde' },
+  { kod: 'borc', ad: 'Kart borcu öde' },
+];
+
+const BASKA_HESAP = '__baska__';
+
+function Alan({ etiket, children }) {
+  return (
+    <label className="block space-y-1">
+      <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{etiket}</span>
+      {children}
+    </label>
+  );
+}
+
+// Formların ortak gönderim akışı: tutarı denetler, isteği gönderir, sonucu veya hatayı gösterir.
+function useGonderim(yenile) {
+  const [bekliyor, setBekliyor] = useState(false);
+  const [sonuc, setSonuc] = useState(null);
+  const [hata, setHata] = useState(null);
+
+  const gonder = async (yol, govde) => {
+    setBekliyor(true);
+    setHata(null);
+    setSonuc(null);
+    try {
+      setSonuc(await apiGonder(yol, govde));
+      await yenile();
+      return true;
+    } catch (e) {
+      setHata(e.message);
+      return false;
+    } finally {
+      setBekliyor(false);
+    }
+  };
+  return { bekliyor, sonuc, hata, setHata, gonder };
+}
+
+function TutarAlani({ deger, setDeger }) {
+  return (
+    <Alan etiket="Tutar (TL)">
+      <input inputMode="decimal" placeholder="Örn. 250,00" value={deger} onChange={(e) => setDeger(e.target.value)} className={girdiSinifi} />
+    </Alan>
+  );
+}
+
+function ParaGonder({ ben, yenile }) {
+  const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
+  const [alici, setAlici] = useState(ben.tanidiklar[0]?.hesap_no ?? BASKA_HESAP);
+  const [baskaHesap, setBaskaHesap] = useState('');
+  const [tutar, setTutar] = useState('');
+  const [aciklama, setAciklama] = useState(ben.havale_aciklamalari[0]);
+  const { bekliyor, sonuc, hata, setHata, gonder } = useGonderim(yenile);
+
+  const gonderimiBaslat = async (e) => {
+    e.preventDefault();
+    const kurus = tutariKurusaCevir(tutar);
+    if (kurus === null) return setHata('Geçerli bir tutar girin (ör. 250 veya 250,50).');
+    const hesapNo = alici === BASKA_HESAP ? baskaHesap : alici;
+    if (!hesapNo.trim()) return setHata('Alıcı hesap numarasını girin.');
+    if (await gonder('/api/ben/havale', { gonderen_hesap_id: vadesiz.id, alici_hesap_no: hesapNo, tutar_kurus: kurus, aciklama })) {
+      setTutar('');
+    }
+  };
+
+  return (
+    <form onSubmit={gonderimiBaslat} className="space-y-3">
+      <p className="text-sm text-slate-600 dark:text-slate-300">
+        Gönderen: Vadesiz hesap · kullanılabilir <span className="font-semibold">{kurusuBicimle(kullanilabilir(vadesiz))}</span>
+      </p>
+      <Alan etiket="Alıcı">
+        <select value={alici} onChange={(e) => setAlici(e.target.value)} className={girdiSinifi}>
+          {ben.tanidiklar.map((t) => (
+            <option key={t.id} value={t.hesap_no}>
+              {t.ad} {t.soyad} ({t.hesap_no})
+            </option>
+          ))}
+          <option value={BASKA_HESAP}>Başka bir hesap numarası…</option>
+        </select>
+      </Alan>
+      {alici === BASKA_HESAP && (
+        <Alan etiket="Hesap numarası">
+          <input placeholder="SIM-1000-000123" value={baskaHesap} onChange={(e) => setBaskaHesap(e.target.value)} className={`${girdiSinifi} font-mono`} />
+        </Alan>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TutarAlani deger={tutar} setDeger={setTutar} />
+        <Alan etiket="Açıklama">
+          <select value={aciklama} onChange={(e) => setAciklama(e.target.value)} className={girdiSinifi}>
+            {ben.havale_aciklamalari.map((a) => (
+              <option key={a}>{a}</option>
+            ))}
+          </select>
+        </Alan>
+      </div>
+      {hata && <HataKutusu mesaj={hata} />}
+      <SonucKutusu sonuc={sonuc} />
+      <button type="submit" disabled={bekliyor} className={birincilDugme}>
+        {bekliyor ? 'Gönderiliyor…' : 'Gönder'}
+      </button>
+    </form>
+  );
+}
+
+function KartlaOde({ ben, yenile }) {
+  const kartlar = ben.kartlar.filter((k) => k.durum === 'AKTIF' || k.durum === 'BLOKE');
+  const [kartId, setKartId] = useState(kartlar[0]?.id ?? '');
+  const [kategori, setKategori] = useState('MARKET');
+  const [isYerleri, setIsYerleri] = useState({});
+  const [isYeriId, setIsYeriId] = useState('');
+  const [tutar, setTutar] = useState('');
+  const { bekliyor, sonuc, hata, setHata, gonder } = useGonderim(yenile);
+
+  // Seçilen kategorinin iş yerleri bir kez yüklenir ve saklanır.
+  useEffect(() => {
+    if (isYerleri[kategori]) return undefined;
+    let iptal = false;
+    apiAl(`/api/is-yerleri?kategori=${kategori}`)
+      .then((liste) => {
+        if (!iptal) setIsYerleri((onceki) => ({ ...onceki, [kategori]: liste }));
+      })
+      .catch((e) => {
+        if (!iptal) setHata(e.message);
+      });
+    return () => {
+      iptal = true;
+    };
+  }, [kategori, isYerleri, setHata]);
+
+  const liste = isYerleri[kategori] ?? [];
+  const seciliYer = liste.some((y) => String(y.id) === String(isYeriId)) ? isYeriId : (liste[0]?.id ?? '');
+
+  const odemeyiBaslat = async (e) => {
+    e.preventDefault();
+    const kurus = tutariKurusaCevir(tutar);
+    if (kurus === null) return setHata('Geçerli bir tutar girin (ör. 250 veya 250,50).');
+    if (!seciliYer) return setHata('Bir iş yeri seçin.');
+    if (await gonder('/api/ben/kart-harcama', { kart_id: Number(kartId), is_yeri_id: Number(seciliYer), tutar_kurus: kurus })) {
+      setTutar('');
+    }
+  };
+
+  return (
+    <form onSubmit={odemeyiBaslat} className="space-y-3">
+      <Alan etiket="Kart">
+        <select value={kartId} onChange={(e) => setKartId(e.target.value)} className={girdiSinifi}>
+          {kartlar.map((k) => (
+            <option key={k.id} value={k.id}>
+              {k.tur === 'KREDI' ? 'Kredi kartı' : 'Banka kartı'} {k.numara.slice(-4)}
+              {k.durum === 'BLOKE' ? ' (kapalı)' : ''}
+            </option>
+          ))}
+        </select>
+      </Alan>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Alan etiket="Kategori">
+          <select value={kategori} onChange={(e) => setKategori(e.target.value)} className={girdiSinifi}>
+            {Object.entries(KATEGORILER)
+              .filter(([kod]) => kod !== 'FATURA')
+              .map(([kod, ad]) => (
+                <option key={kod} value={kod}>
+                  {ad}
+                </option>
+              ))}
+          </select>
+        </Alan>
+        <Alan etiket="İş yeri">
+          <select value={seciliYer} onChange={(e) => setIsYeriId(e.target.value)} className={girdiSinifi} disabled={!liste.length}>
+            {liste.map((y) => (
+              <option key={y.id} value={y.id}>
+                {y.ad} · {y.sehir}
+              </option>
+            ))}
+          </select>
+        </Alan>
+      </div>
+      <TutarAlani deger={tutar} setDeger={setTutar} />
+      {hata && <HataKutusu mesaj={hata} />}
+      <SonucKutusu sonuc={sonuc} />
+      <button type="submit" disabled={bekliyor} className={birincilDugme}>
+        {bekliyor ? 'Ödeniyor…' : 'Öde'}
+      </button>
+    </form>
+  );
+}
+
+function BorcOde({ ben, yenile }) {
+  const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
+  const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
+  const [tutar, setTutar] = useState('');
+  const { bekliyor, sonuc, hata, setHata, gonder } = useGonderim(yenile);
+  if (!kredi) return <p className="text-sm text-slate-500">Kredi kartı hesabınız yok.</p>;
+  const borc = 0 - kredi.bakiye_kurus; // "-0" yazılmasın diye tekli eksi yerine çıkarma
+
+  const odemeyiBaslat = async (e) => {
+    e.preventDefault();
+    const kurus = tutariKurusaCevir(tutar);
+    if (kurus === null) return setHata('Geçerli bir tutar girin.');
+    if (await gonder('/api/ben/kredi-karti-odeme', { tutar_kurus: kurus })) setTutar('');
+  };
+
+  return (
+    <form onSubmit={odemeyiBaslat} className="space-y-3">
+      <p className="text-sm text-slate-600 dark:text-slate-300">
+        Güncel borç: <span className="font-semibold">{kurusuBicimle(borc)}</span> · Vadesiz hesaptan ödenir (bakiye{' '}
+        {kurusuBicimle(vadesiz.bakiye_kurus)})
+      </p>
+      <TutarAlani deger={tutar} setDeger={setTutar} />
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" disabled={bekliyor || borc <= 0} className={birincilDugme}>
+          {bekliyor ? 'Ödeniyor…' : 'Borcu öde'}
+        </button>
+        <button
+          type="button"
+          disabled={borc <= 0}
+          onClick={() => setTutar((borc / 100).toFixed(2).replace('.', ','))}
+          className="text-sm font-medium text-teal-700 underline disabled:opacity-50 dark:text-teal-400"
+        >
+          Tamamını yaz
+        </button>
+      </div>
+      {borc <= 0 && <p className="text-sm text-slate-500">Ödenecek borcunuz yok.</p>}
+      {hata && <HataKutusu mesaj={hata} />}
+      <SonucKutusu sonuc={sonuc} />
+    </form>
+  );
+}
+
+// Müşterinin yapabileceği işlemler. Her işlem bankanın kurallarından geçer; sonucu formun altında gösterilir.
+export default function IslemFormlari({ ben, yenile }) {
+  const [sekme, setSekme] = useState('havale');
+  return (
+    <Kutu baslik="İşlem yap">
+      <div role="tablist" className="mb-4 flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+        {SEKMELER.map((s) => (
+          <button
+            key={s.kod}
+            type="button"
+            role="tab"
+            aria-selected={sekme === s.kod}
+            onClick={() => setSekme(s.kod)}
+            className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+              sekme === s.kod ? 'bg-white shadow-sm dark:bg-slate-950' : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            {s.ad}
+          </button>
+        ))}
+      </div>
+      {sekme === 'havale' && <ParaGonder ben={ben} yenile={yenile} />}
+      {sekme === 'kart' && <KartlaOde ben={ben} yenile={yenile} />}
+      {sekme === 'borc' && <BorcOde ben={ben} yenile={yenile} />}
+    </Kutu>
+  );
+}

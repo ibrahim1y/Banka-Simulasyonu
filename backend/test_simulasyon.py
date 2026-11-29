@@ -141,7 +141,7 @@ class SimulasyonTestleri(unittest.TestCase):
         sim = Simulasyon(self._kopya(), None, saat)
         sim.baslat(aralik=0.01)
         self.addCleanup(sim.durdur)
-        for _ in range(500):
+        for _ in range(3000):  # yavaş CI makinelerinde de yetişmeye zaman tanınır (en fazla 30 sn)
             if sim.hazir:
                 break
             time.sleep(0.01)

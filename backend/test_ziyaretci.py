@@ -43,6 +43,12 @@ class ZiyaretciTestleri(unittest.TestCase):
         return sim
 
     def setUp(self):
+        # Ziyaretçi müşterisinin adı ve tanıdıkları rastgele tohumdan üretilir. Testlerde tohum sabitlenir ki
+        # sonuç (ör. tanıdıkların ziyaretçiye para gönderip göndermediği) her çalıştırmada aynı olsun.
+        sayac = iter(range(1_000_000))
+        orijinal = ziyaretci.secrets.token_hex
+        ziyaretci.secrets.token_hex = lambda n=8: f"{next(sayac):0{2 * n}x}"
+        self.addCleanup(setattr, ziyaretci.secrets, "token_hex", orijinal)
         main.hiz_siniri = koruma.HizSiniri()
         api_ziyaretci.musteri_acma_siniri = koruma.HizSiniri(sinir=3, pencere=3600)
         self.saat = SahteSaat(AYAR.baslangic + 10 * 3600)

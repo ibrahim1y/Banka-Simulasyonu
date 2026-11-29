@@ -668,10 +668,18 @@ def dosyaya_yaz(db: sqlite3.Connection, yol: Path) -> None:
 
 
 def main() -> None:
+    import argparse
+
     # Windows konsolunda Türkçe karakterler bozulmasın.
     sys.stdout.reconfigure(encoding="utf-8")
-    cikti = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent / "banka.sqlite")
-    ayar = DunyaAyarlari()
+    # Geliştirmede hızlı deneme için daha küçük bir dünya üretilebilir.
+    secenekler = argparse.ArgumentParser(description="Bankanın sentetik geçmişini üretir.")
+    secenekler.add_argument("cikti", nargs="?", default=str(Path(__file__).resolve().parent / "banka.sqlite"))
+    secenekler.add_argument("--musteri", type=int, default=DunyaAyarlari.musteri_sayisi, help="müşteri sayısı (varsayılan 1000)")
+    secenekler.add_argument("--gun", type=int, default=DunyaAyarlari.gecmis_gun, help="geçmiş gün sayısı (varsayılan 365)")
+    argumanlar = secenekler.parse_args()
+    cikti = Path(argumanlar.cikti)
+    ayar = DunyaAyarlari(musteri_sayisi=argumanlar.musteri, gecmis_gun=argumanlar.gun)
     bas = time.monotonic()
 
     def ilerleme(gun: int, toplam: int) -> None:

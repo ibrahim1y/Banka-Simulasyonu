@@ -1,5 +1,7 @@
 # Banka Simülasyonu'nun sunucusu: API uçları, istek sınırları ve derlenmiş arayüzün sunulması.
+import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -8,8 +10,35 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import koruma
+from simulasyon import Simulasyon, calisma_kopyasi_ac
 
-app = FastAPI(title="Banka Simülasyonu")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
+gunluk = logging.getLogger("banka")
+
+BACKEND_KLASORU = Path(__file__).resolve().parent
+# Derlemede üretilen temel veritabanı ve sunucunun üzerinde çalıştığı kopyası.
+TEMEL_VERITABANI = Path(os.environ.get("TEMEL_VERITABANI", BACKEND_KLASORU / "banka.sqlite"))
+CALISMA_VERITABANI = Path(os.environ.get("CALISMA_VERITABANI", BACKEND_KLASORU / "banka-calisma.sqlite"))
+
+
+@asynccontextmanager
+async def omur(app: FastAPI):
+    """Sunucu açılırken simülasyonu başlatır, kapanırken durdurur.
+    Temel veritabanı yoksa (ör. geliştirmede henüz üretilmediyse) sunucu yalnızca arayüzü ve sağlık ucunu sunar."""
+    simulasyon = None
+    if TEMEL_VERITABANI.exists():
+        db = calisma_kopyasi_ac(TEMEL_VERITABANI, CALISMA_VERITABANI)
+        simulasyon = Simulasyon(db)
+        simulasyon.baslat()
+    else:
+        gunluk.warning("%s bulunamadı; önce 'python uretici.py' ile geçmişi üretin", TEMEL_VERITABANI)
+    app.state.simulasyon = simulasyon
+    yield
+    if simulasyon is not None:
+        simulasyon.durdur()
+
+
+app = FastAPI(title="Banka Simülasyonu", lifespan=omur)
 
 # Her API isteğinde gövde boyutu ve adres başına istek sayısı denetlenir. Sağlık kontrolü sayılmaz.
 hiz_siniri = koruma.HizSiniri()

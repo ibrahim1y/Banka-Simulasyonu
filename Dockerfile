@@ -15,6 +15,9 @@ WORKDIR /app/backend
 COPY backend/requirements.txt ./
 RUN pip install -r requirements.txt
 COPY backend/ ./
+# Bir yıllık sentetik geçmiş imaj derlenirken bir kez üretilir (birkaç dakika sürer).
+# Sunucu her açılışta bu dosyanın bir kopyasıyla başlar.
+RUN python uretici.py /app/backend/banka.sqlite
 COPY --from=arayuz /app/frontend/dist /app/frontend/dist
 
 # Barındırma servisi portu PORT ortam değişkeniyle verir.

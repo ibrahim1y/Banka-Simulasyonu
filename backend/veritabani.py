@@ -175,6 +175,8 @@ def baglan(yol: str | Path = ":memory:") -> sqlite3.Connection:
     if str(yol) != ":memory:":
         # Dosya veritabanında okuma ve yazma birbirini beklemesin diye WAL günlüğü kullanılır.
         baglanti.execute("PRAGMA journal_mode = WAL")
+        # WAL ile NORMAL eşitleme, her işlemde diske zorla yazmayı (fsync) önler; ani kapanmada yalnızca son birkaç işlem kaybolabilir.
+        baglanti.execute("PRAGMA synchronous = NORMAL")
     semayi_kur(baglanti)
     return baglanti
 

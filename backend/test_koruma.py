@@ -37,6 +37,11 @@ class AdresVeGovdeTestleri(unittest.TestCase):
     def test_vekil_basligindaki_ilk_adres_kullanilir(self):
         self.assertEqual(istemci_adresi({"x-forwarded-for": "1.2.3.4, 10.0.0.1"}, "10.0.0.9"), "1.2.3.4")
 
+    # İstemcinin yazabildiği başlık, Cloudflare'in yazdığı adresin önüne geçmez.
+    def test_cloudflare_adresi_sahte_vekil_basligindan_onceliklidir(self):
+        for sahte in ("9.9.9.1", "9.9.9.2, 10.0.0.1"):
+            self.assertEqual(istemci_adresi({"x-forwarded-for": sahte, "cf-connecting-ip": "1.2.3.4"}, "10.0.0.9"), "1.2.3.4")
+
     def test_baslik_yoksa_baglanti_adresi_kullanilir(self):
         self.assertEqual(istemci_adresi({}, "10.0.0.9"), "10.0.0.9")
 

@@ -2,6 +2,7 @@
 import os
 import time
 import unittest
+import uuid
 
 from fastapi.testclient import TestClient
 
@@ -162,6 +163,27 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.assertEqual(self._gonder("/api/ben/kredi-karti-odeme", {"tutar_kurus": 800 * TL})["karar"], "ONAY")
         self.assertEqual(self._bakiye(kredi["id"]), 0)
         self.assertEqual(self._bakiye(self.vadesiz["id"]), 24_200 * TL)
+
+    def test_yatirim_aktarimi_uclari(self):
+        # Aynı kimlik ikinci kez para oynatmaz; kapanan aktarımın durumu değişmez.
+        kimlik = str(uuid.uuid4())
+        govde = {"kimlik": kimlik, "tutar_kurus": 4_000 * TL}
+        self.assertEqual(self._gonder("/api/ben/yatirim/gonder", govde)["durum"], "BEKLIYOR")
+        self.assertEqual(self._gonder("/api/ben/yatirim/gonder", govde)["durum"], "BEKLIYOR")
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), 21_000 * TL)
+        self.assertEqual([(a["kimlik"], a["durum"]) for a in self._al("/api/ben/yatirim")], [(kimlik, "BEKLIYOR")])
+        self.assertEqual(self._gonder(f"/api/ben/yatirim/{kimlik}/tamamla")["durum"], "TAMAM")
+        self._gonder(f"/api/ben/yatirim/{kimlik}/vazgec", None, 422)
+
+        cekim = str(uuid.uuid4())
+        self.assertEqual(self._gonder("/api/ben/yatirim/cek", {"kimlik": cekim, "tutar_kurus": 500 * TL})["islem_id"], None)
+        self.assertEqual(self._gonder(f"/api/ben/yatirim/{cekim}/vazgec")["durum"], "IPTAL")
+        ret = self._gonder("/api/ben/yatirim/cek", {"kimlik": str(uuid.uuid4()), "tutar_kurus": 300_001 * TL})
+        self.assertEqual((ret["karar"], ret["durum"]), ("RET", None))
+        self._gonder("/api/ben/yatirim/gonder", {"kimlik": "kisa", "tutar_kurus": 100}, 422)
+        self._gonder("/api/ben/yatirim/gonder", {"kimlik": "x" * 36, "tutar_kurus": 100}, 422)
+        self._gonder(f"/api/ben/yatirim/{uuid.uuid4()}/tamamla", None, 422)
+        self.assertEqual(self.istemci.get("/api/ben/yatirim").status_code, 401)
 
     def test_bildirimler_okundu(self):
         self._gonder("/api/ben/bildirimler/okundu", None, 204)

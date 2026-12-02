@@ -6,6 +6,9 @@ WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+# Ayrı çalışan yatırım platformunun adresi. Boşsa yatırım hesabı "bağlı değil" görünür.
+ARG VITE_YATIRIM_PLATFORMU_ADRESI=
+ENV VITE_YATIRIM_PLATFORMU_ADRESI=${VITE_YATIRIM_PLATFORMU_ADRESI}
 RUN npm run build
 
 # 2. Backend

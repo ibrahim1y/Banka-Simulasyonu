@@ -10,6 +10,7 @@
 # Kimlik: ziyaretçiye rastgele bir anahtar verilir ve tarayıcısında saklanır. Sunucu anahtarın yalnızca SHA-256 özetini tutar.
 # Ad, e-posta, şifre gibi hiçbir kişisel bilgi istenmez; müşterinin adı da kurgusal olarak üretilir.
 import hashlib
+import re
 import secrets
 
 from isimler import ERKEK_ADLARI, HAVALE_ACIKLAMALARI, KADIN_ADLARI, SEHIRLER, SOYADLARI
@@ -24,6 +25,18 @@ BANKA_KARTI_LIMITI_KURUS = 20_000_00
 TANIDIK_SAYISI = 6
 # Herkese açık sitede sınırsız müşteri açılıp simülasyonun şişirilmesini önler.
 EN_FAZLA_ZIYARETCI = 5_000
+# Yatırım platformundaki parayı temsil eden sistem hesabı. İlk aktarımda açılır; baştan açılsaydı daha önce açılmış
+# ziyaretçi hesaplarının kimlikleri kayar ve olay günlüğündeki işlemler yanlış hesapları gösterirdi.
+YATIRIM_HESABI = "Yatırım Platformu"
+AKTARIM_KIMLIGI = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+class AktarimSonucu(IslemSonucu):
+    """Aktarımın sonucu. islem_id, para henüz hareket etmediyse None olur; durum aktarım kaydının durumudur."""
+
+    def __init__(self, islem_id, karar, kural_sonuclari, durum):
+        super().__init__(islem_id, karar, kural_sonuclari)
+        self.durum = durum
 
 
 def anahtar_ozeti(anahtar: str) -> str:
@@ -38,6 +51,11 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("KART_HARCAMA", self._kart_harcamasi)
         sim.ziyaretci_olayi_tanimla("KREDI_KARTI_ODEME", self._kredi_karti_odemesi)
         sim.ziyaretci_olayi_tanimla("KART_DURUMU", self._kart_durumu)
+        # Yatırım platformuyla aktarımlar.
+        sim.ziyaretci_olayi_tanimla("YATIRIM_GONDER", self._yatirim_gonder)
+        sim.ziyaretci_olayi_tanimla("YATIRIM_CEK", self._yatirim_cek)
+        sim.ziyaretci_olayi_tanimla("YATIRIM_TAMAMLA", self._yatirim_tamamla)
+        sim.ziyaretci_olayi_tanimla("YATIRIM_VAZGEC", self._yatirim_vazgec)
         sim.ziyaretci_olayi_tanimla("BILDIRIMLER_OKUNDU", self._bildirimler_okundu)
 
     @property
@@ -69,6 +87,21 @@ class ZiyaretciServisi:
 
     def bildirimler_okundu(self, musteri_id: int) -> None:
         self.sim.ziyaretci_olayi("BILDIRIMLER_OKUNDU", {"musteri_id": musteri_id})
+
+    def yatirim_gonder(self, musteri_id: int, kimlik: str, tutar_kurus: int) -> AktarimSonucu:
+        """Parayı vadesiz hesaptan düşer; platform onaylayana kadar aktarım bekler."""
+        return self.sim.ziyaretci_olayi("YATIRIM_GONDER", {"musteri_id": musteri_id, "kimlik": kimlik, "tutar_kurus": tutar_kurus})
+
+    def yatirim_cek(self, musteri_id: int, kimlik: str, tutar_kurus: int) -> AktarimSonucu:
+        """Çekim kaydı açar. Para, platform nakdi düştüğünü bildirince (yatirim_tamamla) hesaba yazılır."""
+        return self.sim.ziyaretci_olayi("YATIRIM_CEK", {"musteri_id": musteri_id, "kimlik": kimlik, "tutar_kurus": tutar_kurus})
+
+    def yatirim_tamamla(self, musteri_id: int, kimlik: str) -> AktarimSonucu:
+        return self.sim.ziyaretci_olayi("YATIRIM_TAMAMLA", {"musteri_id": musteri_id, "kimlik": kimlik})
+
+    def yatirim_vazgec(self, musteri_id: int, kimlik: str) -> AktarimSonucu:
+        """Platformun işlemediği aktarımı kapatır: gönderim iade edilir, çekim iptal edilir."""
+        return self.sim.ziyaretci_olayi("YATIRIM_VAZGEC", {"musteri_id": musteri_id, "kimlik": kimlik})
 
     # ---------- olay uygulayıcıları (canlıda ve yeniden oynatmada aynı, kilit altında çalışır) ----------
 
@@ -137,6 +170,102 @@ class ZiyaretciServisi:
         return self.sim.motor.isle(IslemIstegi(
             zaman, "KREDI_KARTI_ODEME", "ZIYARETCI", vadesiz["id"], kredi["id"], veri["tutar_kurus"],
             "Kredi kartı borç ödemesi", musteri_id=m))
+
+    def _yatirim_hesabi(self, zaman: int) -> int:
+        satir = self.db.execute("SELECT id FROM hesaplar WHERE tur = 'SISTEM' AND ad = ?", (YATIRIM_HESABI,)).fetchone()
+        if satir is not None:
+            return satir[0]
+        with self.db:
+            return hesap_ac(self.db, "SISTEM", YATIRIM_HESABI, "SISTEM", zaman)
+
+    def _vadesiz(self, musteri_id: int) -> int:
+        return self.db.execute("SELECT id FROM hesaplar WHERE musteri_id = ? AND tur = 'VADESIZ'", (musteri_id,)).fetchone()[0]
+
+    def _aktarim(self, kimlik: str):
+        return self.db.execute("SELECT * FROM yatirim_aktarimlari WHERE kimlik = ?", (kimlik,)).fetchone()
+
+    def _mevcut_aktarim(self, veri: dict, yon: str) -> AktarimSonucu | None:
+        """Aynı kimlik daha önce kullanıldıysa yeni işlem yapılmaz, o aktarımın durumu döner.
+        Kimlik başka bir müşteri, yön veya tutarla kullanılmışsa istek geçersizdir."""
+        if not AKTARIM_KIMLIGI.fullmatch(veri["kimlik"]):
+            raise GecersizIstek("Aktarım kimliği geçersiz")
+        a = self._aktarim(veri["kimlik"])
+        if a is None:
+            return None
+        if (a["musteri_id"], a["yon"], a["tutar_kurus"]) != (veri["musteri_id"], yon, veri["tutar_kurus"]):
+            raise GecersizIstek("Bu aktarım kimliği başka bir aktarımda kullanılmış")
+        return AktarimSonucu(a["islem_id"], "ONAY", [], a["durum"])
+
+    def _yatirim_gonder(self, zaman: int, veri: dict) -> AktarimSonucu:
+        mevcut = self._mevcut_aktarim(veri, "GONDER")
+        if mevcut is not None:
+            return mevcut
+        m, tutar = veri["musteri_id"], veri["tutar_kurus"]
+        sonuc = self.sim.motor.isle(
+            IslemIstegi(zaman, "YATIRIM_GONDER", "ZIYARETCI", self._vadesiz(m), self._yatirim_hesabi(zaman), tutar,
+                        "Yatırım hesabına aktarım", musteri_id=m),
+            self.sim.motor.yatirim_limitleri(m, "GONDER", tutar, zaman))
+        if sonuc.karar == "RET":
+            return AktarimSonucu(sonuc.islem_id, sonuc.karar, sonuc.kural_sonuclari, None)
+        with self.db:
+            self.db.execute("INSERT INTO yatirim_aktarimlari (kimlik, musteri_id, yon, tutar_kurus, durum, islem_id, olusturma)"
+                            " VALUES (?, ?, 'GONDER', ?, 'BEKLIYOR', ?, ?)", (veri["kimlik"], m, tutar, sonuc.islem_id, zaman))
+        return AktarimSonucu(sonuc.islem_id, sonuc.karar, sonuc.kural_sonuclari, "BEKLIYOR")
+
+    def _cekim_istegi(self, zaman: int, musteri_id: int, tutar: int, tur: str, aciklama: str) -> IslemIstegi:
+        return IslemIstegi(zaman, tur, "ZIYARETCI", self._yatirim_hesabi(zaman), self._vadesiz(musteri_id), tutar, aciklama)
+
+    def _yatirim_cek(self, zaman: int, veri: dict) -> AktarimSonucu:
+        mevcut = self._mevcut_aktarim(veri, "CEK")
+        if mevcut is not None:
+            return mevcut
+        m, tutar = veri["musteri_id"], veri["tutar_kurus"]
+        # Limit çekim başlarken denetlenir. Platform nakdi düştükten sonra reddedilseydi para iki tarafta da kalmazdı.
+        limitler = self.sim.motor.yatirim_limitleri(m, "CEK", tutar, zaman)
+        if limitler:
+            sonuc = self.sim.motor.isle(self._cekim_istegi(zaman, m, tutar, "YATIRIM_CEK", "Yatırım hesabından çekim"), limitler)
+            return AktarimSonucu(sonuc.islem_id, sonuc.karar, sonuc.kural_sonuclari, None)
+        with self.db:
+            self.db.execute("INSERT INTO yatirim_aktarimlari (kimlik, musteri_id, yon, tutar_kurus, durum, olusturma)"
+                            " VALUES (?, ?, 'CEK', ?, 'BEKLIYOR', ?)", (veri["kimlik"], m, tutar, zaman))
+        return AktarimSonucu(None, "ONAY", [], "BEKLIYOR")
+
+    def _kendi_aktarimi(self, veri: dict):
+        a = self._aktarim(veri["kimlik"])
+        if a is None or a["musteri_id"] != veri["musteri_id"]:
+            raise GecersizIstek("Aktarım bulunamadı")
+        return a
+
+    def _yatirim_tamamla(self, zaman: int, veri: dict) -> AktarimSonucu:
+        a = self._kendi_aktarimi(veri)
+        if a["durum"] in ("IADE", "IPTAL"):
+            raise GecersizIstek("Bu aktarım kapatılmış")
+        if a["durum"] == "TAMAM":
+            return AktarimSonucu(a["islem_id"], "ONAY", [], "TAMAM")
+        islem_id = a["islem_id"]
+        if a["yon"] == "CEK":
+            islem_id = self.sim.motor.isle(self._cekim_istegi(
+                zaman, a["musteri_id"], a["tutar_kurus"], "YATIRIM_CEK", "Yatırım hesabından çekim")).islem_id
+        with self.db:
+            self.db.execute("UPDATE yatirim_aktarimlari SET durum = 'TAMAM', islem_id = ? WHERE kimlik = ?", (islem_id, a["kimlik"]))
+        return AktarimSonucu(islem_id, "ONAY", [], "TAMAM")
+
+    def _yatirim_vazgec(self, zaman: int, veri: dict) -> AktarimSonucu:
+        a = self._kendi_aktarimi(veri)
+        if a["durum"] == "TAMAM":
+            raise GecersizIstek("Tamamlanan aktarımdan vazgeçilemez")
+        if a["durum"] in ("IADE", "IPTAL"):
+            return AktarimSonucu(a["iade_islem_id"], "ONAY", [], a["durum"])
+        if a["yon"] == "CEK":
+            with self.db:
+                self.db.execute("UPDATE yatirim_aktarimlari SET durum = 'IPTAL' WHERE kimlik = ?", (a["kimlik"],))
+            return AktarimSonucu(None, "ONAY", [], "IPTAL")
+        iade = self.sim.motor.isle(self._cekim_istegi(
+            zaman, a["musteri_id"], a["tutar_kurus"], "YATIRIM_IADE", "Yatırım hesabına aktarımın iadesi"))
+        with self.db:
+            self.db.execute("UPDATE yatirim_aktarimlari SET durum = 'IADE', iade_islem_id = ? WHERE kimlik = ?",
+                            (iade.islem_id, a["kimlik"]))
+        return AktarimSonucu(iade.islem_id, "ONAY", [], "IADE")
 
     def _kart_durumu(self, zaman: int, veri: dict) -> None:
         if veri["durum"] not in ("AKTIF", "BLOKE"):

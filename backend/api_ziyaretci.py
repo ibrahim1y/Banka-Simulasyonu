@@ -37,6 +37,11 @@ class KrediKartiOdemeIstegi(BaseModel):
     tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
 
 
+class AktarimIstegi(BaseModel):
+    kimlik: str = Field(min_length=36, max_length=36)
+    tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+
+
 class KartDurumuIstegi(BaseModel):
     durum: Literal["AKTIF", "BLOKE"]
 
@@ -126,6 +131,36 @@ def post_kart_harcamasi(istek: KartHarcamaIstegi, m: int = Depends(musteri), s: 
 @router.post("/ben/kredi-karti-odeme")
 def post_kredi_karti_odemesi(istek: KrediKartiOdemeIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     return _sonuc(_calistir(s.kredi_karti_odemesi, m, istek.tutar_kurus))
+
+
+# Yatırım platformuyla aktarımlar. Aynı kimlikle tekrar gelen istek parayı ikinci kez hareket ettirmez.
+def _aktarim_sonucu(sonuc) -> dict:
+    return {**_sonuc(sonuc), "durum": sonuc.durum}
+
+
+@router.get("/ben/yatirim")
+def get_yatirim(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return sorgular.yatirim_aktarimlari(db, m)
+
+
+@router.post("/ben/yatirim/gonder")
+def post_yatirim_gonder(istek: AktarimIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _aktarim_sonucu(_calistir(s.yatirim_gonder, m, istek.kimlik, istek.tutar_kurus))
+
+
+@router.post("/ben/yatirim/cek")
+def post_yatirim_cek(istek: AktarimIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _aktarim_sonucu(_calistir(s.yatirim_cek, m, istek.kimlik, istek.tutar_kurus))
+
+
+@router.post("/ben/yatirim/{kimlik}/tamamla")
+def post_yatirim_tamamla(kimlik: str, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _aktarim_sonucu(_calistir(s.yatirim_tamamla, m, kimlik))
+
+
+@router.post("/ben/yatirim/{kimlik}/vazgec")
+def post_yatirim_vazgec(kimlik: str, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _aktarim_sonucu(_calistir(s.yatirim_vazgec, m, kimlik))
 
 
 @router.post("/ben/kartlar/{kart_id}/durum", status_code=204)

@@ -42,6 +42,8 @@ istek → geçerlilik denetimi → uygunluk kuralları → karar (ONAY / UYARI /
 | Süresi dolmuş kart | RET | Son kullanma ayı geçmişse |
 | Kart günlük limiti | RET | Kartın o günkü harcamaları limiti aşacaksa |
 | Havale günlük limiti | RET | Hesabın o günkü havaleleri 50.000 TL'yi aşacaksa |
+| Aktarım işlem limiti | RET | Yatırım platformuyla tek aktarım 300.000 TL'yi aşıyorsa |
+| Aktarım günlük limiti | RET | O günkü gönderimler ya da çekimler 300.000 TL'yi aşacaksa |
 | Olağandışı tutar | UYARI | Tutar, son 90 gündeki aynı kategori harcamalarının (havalede havalelerin) ortalamasının 5 katından fazlaysa; kategoride geçmiş azsa bütün kart harcamalarının 10 katından fazlaysa |
 | Sık işlem | UYARI | Son 10 dakikada 5'ten fazla işlem varsa |
 | Gece yüksek tutar | UYARI | 00:00–05:59 arasında 5.000 TL ve üstü |
@@ -128,7 +130,7 @@ cd frontend && npm run lint && npm test && npm run build
 cd uctan-uca && npm install && npx playwright install chromium && npm test
 ```
 
-Uçtan uca testler (`uctan-uca/`), gerçek sunucuyu küçük bir dünyayla başlatıp sayfaları gerçek bir tarayıcıda kullanır: müşteri açma, havale, reddedilen işlemler, kart kapatma, kart borcu, bildirimler, panel ve telefon genişliği. `TARAYICI=msedge` veya `TARAYICI=chrome` ile bilgisayarda kurulu tarayıcı kullanılabilir. Yereldeki veritabanına ve ziyaretçi günlüğüne dokunmazlar.
+Uçtan uca testler (`uctan-uca/`), gerçek sunucuyu küçük bir dünyayla başlatıp sayfaları gerçek bir tarayıcıda kullanır: müşteri açma, havale, reddedilen işlemler, kart kapatma, kart borcu, bildirimler, yatırım hesabına aktarım, panel ve telefon genişliği. Aktarım testleri için arayüz `VITE_YATIRIM_PLATFORMU_ADRESI=http://yatirim.test` ile derlenmiş olmalıdır; yerelde değilse atlanırlar. `TARAYICI=msedge` veya `TARAYICI=chrome` ile bilgisayarda kurulu tarayıcı kullanılabilir. Yereldeki veritabanına ve ziyaretçi günlüğüne dokunmazlar.
 
 Backend testleri şunları denetler:
 - işlem motorunun her kuralını
@@ -159,7 +161,14 @@ Render'ın ücretsiz planında site 15 dakika ziyaret olmazsa uyur. İlk açıl�
 
 ## Yatırım hesabı bağlantısı
 
-`frontend/src/disHesap.js`, ayrı çalışan bir yatırım platformuyla para aktarımı için mesaj biçimini ve adres denetimini tanımlar. İki site tarayıcıda açılır pencere ve `postMessage` ile konuşur. Platformun adresi derlemede `VITE_YATIRIM_PLATFORMU_ADRESI` ile verilir; verilmezse yatırım hesabı "bağlı değil" olarak görünür.
+Banka, ayrı çalışan bir yatırım platformuyla para aktarabilir. Platformu yeni pencerede açar, iki pencere `postMessage` ile konuşur ve yalnızca birbirlerinin adresinden gelen mesajı kabul eder (`frontend/src/disHesap.js`). Platformun adresi derlemede `VITE_YATIRIM_PLATFORMU_ADRESI` ile verilir; verilmezse yatırım hesabı "bağlı değil" olarak görünür.
+
+- **Her aktarımın tek kullanımlık bir kimliği vardır;** aynı kimlik iki tarafta da yalnızca bir kez işlenir.
+- **Gönderim:** para bankadan düşer ve aktarım bekler; platform işlediğini bildirince tamamlanır.
+- **Çekim:** bankada kayıt açılır, kullanıcı platformda onaylar; platform nakdi düştüğünü bildirince para hesaba yazılır.
+- **Yarım kalırsa** (pencere kapandı, yanıt gelmedi) aktarım bekler. "Sürdür" ve "Geri al" önce platforma sorar; sonuç kesinleşmeden para oynamaz.
+- **Limit:** tek seferde ve her yönde günde en fazla 300.000 TL.
+- **Sınır:** platformun nakdi kullanıcının tarayıcısındadır, banka onu doğrulayamaz. Bankada zorlanan kural limitlerdir.
 
 ## Yasal bildirim
 

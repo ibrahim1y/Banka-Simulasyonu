@@ -23,6 +23,10 @@ export const ISLEM_TURLERI = {
   FATURA: 'Fatura',
   KIRA: 'Kira',
   KREDI_KARTI_ODEME: 'Kart borcu ödemesi',
+  // Yatırım platformuyla aktarımlar.
+  YATIRIM_GONDER: 'Yatırıma aktarım',
+  YATIRIM_CEK: 'Yatırımdan çekim',
+  YATIRIM_IADE: 'Aktarım iadesi',
 };
 
 export const KATEGORILER = {
@@ -44,6 +48,8 @@ export const KURALLAR = {
   KART_SURESI_DOLMUS: 'Süresi dolmuş kart',
   KART_GUNLUK_LIMIT: 'Kart günlük limiti',
   HAVALE_GUNLUK_LIMIT: 'Havale günlük limiti',
+  YATIRIM_ISLEM_LIMITI: 'Aktarım işlem limiti',
+  YATIRIM_GUNLUK_LIMIT: 'Aktarım günlük limiti',
   OLAGANDISI_TUTAR: 'Olağandışı tutar',
   SIK_ISLEM: 'Sık işlem',
   GECE_YUKSEK_TUTAR: 'Gece yüksek tutar',

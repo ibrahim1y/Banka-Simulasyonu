@@ -134,7 +134,7 @@ export default function Hesabim() {
         </div>
         <div className="min-w-0 space-y-4">
           <Kartlarim kartlar={ben.kartlar} yenile={yenile} />
-          <YatirimHesabi />
+          <YatirimHesabi yenile={yenile} />
           <Kutu baslik="Tanıdıklarım">
             <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
               Bu sanal müşteriler zaman zaman sana para gönderir. Onlara para göndermek için hesap numaralarını kullanabilirsin.

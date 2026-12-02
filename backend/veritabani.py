@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 1
+SEMA_SURUMU = 2
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -19,7 +19,10 @@ HESAP_TURLERI = ("VADESIZ", "KREDI_KARTI", "IS_YERI", "SISTEM")
 KART_TURLERI = ("BANKA", "KREDI")
 KART_DURUMLARI = ("AKTIF", "BLOKE")
 MUSTERI_PROFILLERI = ("OGRENCI", "BEYAZ_YAKA", "MAVI_YAKA", "ESNAF", "EMEKLI")
-ISLEM_TURLERI = ("ACILIS", "MAAS", "KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "KREDI_KARTI_ODEME")
+ISLEM_TURLERI = ("ACILIS", "MAAS", "KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "KREDI_KARTI_ODEME",
+                 "YATIRIM_GONDER", "YATIRIM_CEK", "YATIRIM_IADE")
+AKTARIM_YONLERI = ("GONDER", "CEK")
+AKTARIM_DURUMLARI = ("BEKLIYOR", "TAMAM", "IADE", "IPTAL")
 KARARLAR = ("ONAY", "UYARI", "RET")
 ISLEM_KAYNAKLARI = ("SIMULASYON", "ZIYARETCI")
 UYARI_SEVIYELERI = ("UYARI", "RET")
@@ -153,6 +156,27 @@ CREATE TABLE IF NOT EXISTS bildirimler (
     okundu INTEGER NOT NULL DEFAULT 0 CHECK (okundu IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS bildirimler_musteri_zaman ON bildirimler(musteri_id, zaman);
+
+-- Ayrı çalışan yatırım platformuyla para aktarımları. Her aktarımın tek kullanımlık bir kimliği vardır; aynı kimlik
+-- ikinci kez gelirse para ikinci kez hareket etmez.
+-- GONDER: para bankadan çıkar (islem_id), platform onaylayınca TAMAM, platforma hiç ulaşmadıysa IADE (iade_islem_id) olur.
+-- CEK: önce yalnızca kayıt açılır, platform nakdi düştüğünü bildirince para hesaba yazılır (TAMAM); vazgeçilirse IPTAL olur.
+CREATE TABLE IF NOT EXISTS yatirim_aktarimlari (
+    kimlik TEXT PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    yon TEXT NOT NULL CHECK (yon IN ({_secenekler(AKTARIM_YONLERI)})),
+    tutar_kurus INTEGER NOT NULL CHECK (tutar_kurus > 0),
+    durum TEXT NOT NULL CHECK (durum IN ({_secenekler(AKTARIM_DURUMLARI)})),
+    islem_id INTEGER REFERENCES islemler(id),
+    iade_islem_id INTEGER REFERENCES islemler(id),
+    olusturma INTEGER NOT NULL,
+    CHECK (yon = 'GONDER' OR durum <> 'IADE'),
+    CHECK (yon = 'CEK' OR durum <> 'IPTAL'),
+    CHECK (yon <> 'GONDER' OR islem_id IS NOT NULL),
+    CHECK ((durum = 'IADE') = (iade_islem_id IS NOT NULL)),
+    CHECK (durum <> 'TAMAM' OR islem_id IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS yatirim_aktarimlari_musteri ON yatirim_aktarimlari(musteri_id, olusturma);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

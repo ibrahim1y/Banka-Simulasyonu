@@ -25,6 +25,10 @@ class KuralAyarlari:
     """Kuralların eşik değerleri. Testlerde ve simülasyonda farklı değerler verilebilir."""
 
     havale_gunluk_limit_kurus: int = 5_000_000  # 50.000 TL
+    # Yatırım platformu ayrı bir kurum gibi davranır; aktarımların tutarı işlem başına sınırlıdır (FAST benzeri).
+    yatirim_islem_limit_kurus: int = 30_000_000  # 300.000 TL
+    # Gönderim ve çekim için ayrı ayrı işleyen günlük güvenlik limiti.
+    yatirim_gunluk_limit_kurus: int = 30_000_000
     olagandisi_carpan: int = 5
     # Müşterinin o kategoride yeterli geçmişi yoksa bütün kart harcamalarıyla karşılaştırılır. Kategoriler arası
     # doğal fark (giyim, marketten pahalıdır) uyarı üretmesin diye çarpan daha yüksektir.
@@ -74,9 +78,9 @@ class GecersizIstek(ValueError):
 
 
 # Müşterinin kendi başlattığı, parası hesabından çıkan işlem türleri. Uyarı kuralları yalnızca bunlara bakar.
-MUSTERI_CIKISLARI = ("KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "KREDI_KARTI_ODEME")
+MUSTERI_CIKISLARI = ("KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "KREDI_KARTI_ODEME", "YATIRIM_GONDER")
 # Alıcıya "hesabınıza para geldi" bildirimi gönderilen türler.
-GELEN_PARA_BILDIRIMI = ("HAVALE", "MAAS")
+GELEN_PARA_BILDIRIMI = ("HAVALE", "MAAS", "YATIRIM_CEK", "YATIRIM_IADE")
 
 
 class IslemMotoru:
@@ -89,16 +93,36 @@ class IslemMotoru:
 
     # ---------- dışarıya açık ----------
 
-    def isle(self, istek: IslemIstegi) -> IslemSonucu:
+    def isle(self, istek: IslemIstegi, ek_sonuclar: list[KuralSonucu] | None = None) -> IslemSonucu:
+        """ek_sonuclar, motorun dışında denetlenmiş kuralların sonuçlarıdır (ör. aktarım limitleri); karara katılır."""
         with self._kilit:
             gonderen, alan, kart = self._gecerlilik_denetimi(istek)
-            sonuclar = self._ret_kurallari(istek, gonderen, kart)
+            sonuclar = self._ret_kurallari(istek, gonderen, kart) + list(ek_sonuclar or [])
             if istek.musteri_id is not None and istek.tur in MUSTERI_CIKISLARI:
                 sonuclar += self._uyari_kurallari(istek)
             karar = self._karar(sonuclar)
             with self.db:
                 islem_id = self._kaydet(istek, karar, sonuclar, alan)
             return IslemSonucu(islem_id, karar, sonuclar)
+
+    def yatirim_limitleri(self, musteri_id: int, yon: str, tutar_kurus: int, zaman: int) -> list[KuralSonucu]:
+        """Yatırım platformuyla aktarımın limitleri. Bekleyen aktarımlar da günlük toplama girer;
+        iade edilen ve iptal edilenler girmez."""
+        a = self.ayarlar
+        sonuclar = []
+        if tutar_kurus > a.yatirim_islem_limit_kurus:
+            sonuclar.append(KuralSonucu(
+                "YATIRIM_ISLEM_LIMITI", "RET", f"Tek seferde en fazla {kurus_bicimle(a.yatirim_islem_limit_kurus)} aktarılabilir"))
+        baslangic = gun_baslangici(zaman)
+        bugun = self.db.execute(
+            "SELECT COALESCE(SUM(tutar_kurus), 0) FROM yatirim_aktarimlari WHERE musteri_id = ? AND yon = ?"
+            " AND durum IN ('BEKLIYOR', 'TAMAM') AND olusturma >= ? AND olusturma < ?",
+            (musteri_id, yon, baslangic, baslangic + GUN)).fetchone()[0]
+        if bugun + tutar_kurus > a.yatirim_gunluk_limit_kurus:
+            kalan = max(a.yatirim_gunluk_limit_kurus - bugun, 0)
+            sonuclar.append(KuralSonucu(
+                "YATIRIM_GUNLUK_LIMIT", "RET", f"Günlük aktarım limiti aşılıyor (kalan: {kurus_bicimle(kalan)})"))
+        return sonuclar
 
     # ---------- geçerlilik ----------
 
@@ -184,7 +208,7 @@ class IslemMotoru:
         a = self.ayarlar
         sonuclar = []
 
-        if istek.tur in ("KART_HARCAMA", "HAVALE") and istek.tutar_kurus >= a.olagandisi_en_az_tutar_kurus:
+        if istek.tur in ("KART_HARCAMA", "HAVALE", "YATIRIM_GONDER") and istek.tutar_kurus >= a.olagandisi_en_az_tutar_kurus:
             adet, ortalama, carpan, neyin = self._olagandisi_olcusu(istek)
             # Geçmişi az olan müşteride ortalama anlamlı olmadığı için bu kural uygulanmaz.
             if adet >= a.olagandisi_en_az_gecmis_islem and istek.tutar_kurus > ortalama * carpan:
@@ -236,7 +260,7 @@ class IslemMotoru:
             (istek.musteri_id, istek.tur, bas, istek.zaman)).fetchone()
         if istek.tur == "KART_HARCAMA":
             return adet, ortalama, a.olagandisi_genel_carpan, "kart harcamalarının"
-        return adet, ortalama, a.olagandisi_carpan, "havalelerinin"
+        return adet, ortalama, a.olagandisi_carpan, "havalelerinin" if istek.tur == "HAVALE" else "aktarımlarının"
 
     @staticmethod
     def _karar(sonuclar: list[KuralSonucu]) -> str:
@@ -280,6 +304,10 @@ class IslemMotoru:
         elif istek.musteri_id is not None and karar == "UYARI":
             nedenler = "; ".join(s.mesaj for s in sonuclar)
             bildirimler.append((istek.musteri_id, f"{tutar} tutarında olağandışı bir işlem tespit edildi: {nedenler}"))
+        # Çekimi müşteri başlatır ama para platformdan gelir; ret bildirimi hesabın sahibine gider.
+        if karar == "RET" and istek.tur == "YATIRIM_CEK" and alan["musteri_id"] is not None:
+            nedenler = "; ".join(s.mesaj for s in sonuclar if s.seviye == "RET")
+            bildirimler.append((alan["musteri_id"], f"{tutar} tutarındaki çekim reddedildi: {nedenler}"))
         if (karar != "RET" and istek.tur in GELEN_PARA_BILDIRIMI
                 and alan["musteri_id"] is not None and alan["musteri_id"] != istek.musteri_id):
             bildirimler.append((alan["musteri_id"], f"Hesabınıza {tutar} geldi: {istek.aciklama}"))

@@ -87,6 +87,9 @@ jobs:
       - run: pip install -r backend/requirements.txt
       - name: Arayüzü derle
         working-directory: frontend
+        env:
+          # Aktarım testleri bu adreste sahte bir platform açar.
+          VITE_YATIRIM_PLATFORMU_ADRESI: http://yatirim.test
         run: npm ci && npm run build
       - name: Testleri çalıştır
         working-directory: uctan-uca

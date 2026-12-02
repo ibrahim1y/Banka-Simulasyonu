@@ -191,6 +191,14 @@ def is_yerleri(db: sqlite3.Connection, kategori: str | None = None) -> list[dict
     return [dict(s) for s in satirlar]
 
 
+def yatirim_aktarimlari(db: sqlite3.Connection, musteri_id: int, adet: int = 20) -> list[dict]:
+    """Bekleyen aktarımların hepsi ve son aktarımlar, yeniden eskiye."""
+    return [dict(s) for s in db.execute(
+        "SELECT kimlik, yon, tutar_kurus, durum, olusturma FROM yatirim_aktarimlari WHERE musteri_id = ?"
+        " ORDER BY durum = 'BEKLIYOR' DESC, olusturma DESC, kimlik LIMIT MAX(?, (SELECT COUNT(*) FROM yatirim_aktarimlari"
+        " WHERE musteri_id = ? AND durum = 'BEKLIYOR'))", (musteri_id, adet, musteri_id))]
+
+
 def bildirimler(db: sqlite3.Connection, musteri_id: int, adet: int = 30) -> list[dict]:
     return [dict(s) for s in db.execute(
         "SELECT id, islem_id, zaman, mesaj, okundu FROM bildirimler WHERE musteri_id = ? ORDER BY id DESC LIMIT ?",

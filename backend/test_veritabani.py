@@ -49,7 +49,7 @@ class SemaTestleri(unittest.TestCase):
         self.assertEqual(
             tablolar,
             {"musteriler", "hesaplar", "kartlar", "is_yerleri", "tanidiklar", "islemler", "kayitlar", "uyarilar", "bildirimler",
-             "simulasyon_durumu"},
+             "simulasyon_durumu", "yatirim_aktarimlari"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):

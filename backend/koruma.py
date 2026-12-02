@@ -36,7 +36,8 @@ class HizSiniri:
 
 
 def istemci_adresi(basliklar: Mapping[str, str], yedek: str) -> str:
-    """Barındırma servisi isteği bir vekil sunucudan geçirdiği için gerçek adres X-Forwarded-For başlığının ilk değeridir."""
+    """Barındırma servisi isteği bir vekil sunucudan geçirir. Gerçek adres varsa CF-Connecting-IP başlığındadır; yoksa
+    X-Forwarded-For başlığının ilk değeri, o da yoksa bağlantının adresi kullanılır."""
     # X-Forwarded-For başlığının ilk değerini istemci kendisi yazabilir; her istekte değiştirerek sınırı aşardı.
     # Yayında sitenin önündeki Cloudflare, bu başlığı kendisi yazar ve dışarıdan gönderilenini reddeder; varsa o kullanılır.
     cloudflare = basliklar.get("cf-connecting-ip", "").strip()

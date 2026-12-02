@@ -39,7 +39,7 @@ def _secim(deger: str | None, secenekler: tuple[str, ...], ad: str) -> str | Non
 
 @router.get("/durum")
 def get_durum(sim=Depends(simulasyon)):
-    return {"hazir": sim.hazir, "simulasyon_zamani": sim.imlec, "baslangic": sim.ayar.baslangic,
+    return {"hazir": sim.hazir, "ziyaretci_acik": sim.ziyaretci_acik, "simulasyon_zamani": sim.imlec, "baslangic": sim.ayar.baslangic,
             "gecmis_baslangici": sim.ayar.gecmis_baslangici}
 
 

@@ -78,6 +78,7 @@ Bir yıllık geçmiş yaklaşık 650 bin işlem üretir. Bunların yaklaşık %2
 - Ziyaretçi olayları (müşteri açma, havale, kart harcaması, kart durumu…) bir **olay günlüğüne** yazılır. Yeniden açılışta bu olaylar simülasyonun kendi olaylarıyla zaman sırasına göre yeniden oynatılır.
 - Planlama ve uygulama tekrarlanabilir olduğu için sonuç, sunucu hiç kapanmamış gibi aynı çıkar. Bu, testlerle denetlenir.
 - **Olay günlüğünün yeri:** `DATABASE_URL` tanımlıysa günlük Postgres'te tutulur (ör. Neon). Tanımlı değilse yerel bir SQLite dosyası kullanılır.
+- **Günlüğe ulaşılamazsa** site kapanmaz: panel ve simülasyon çalışır, ziyaretçi işlemleri durur. Açılışta ulaşılamadıysa sunucu yeniden başlatılınca, çalışırken koptuysa bağlantı gelince işlemler yeniden kabul edilir.
 - **Kişisel veri tutulmaz:** ziyaretçinin anahtarı tarayıcısında saklanır; sunucu yalnızca anahtarın SHA-256 özetini tutar.
 
 ## Teknoloji
@@ -139,16 +140,16 @@ Postgres günlüğünün testi yalnızca `TEST_DATABASE_URL` verilirse çalış�
 1. Neon'da ücretsiz bir Postgres projesi aç (bölge: Frankfurt) ve bağlantı adresini (`postgresql://…?sslmode=require`) kopyala.
 2. Render'da **New → Blueprint** ile bu depoyu seç. `render.yaml` servisi Frankfurt bölgesinde tanımlar.
 3. `DATABASE_URL` alanına Neon bağlantı adresini gir. Boş bırakılırsa ziyaretçi işlemleri sunucu her yeniden açıldığında sıfırlanır.
-4. Servisin **Environment → Secret Files** bölümüne `database_url` adlı bir gizli dosya ekle ve içine aynı adresi yaz. Derleme, geçmişi bu adresle o güne kadar ilerletir; adres imaja yazılmaz. Eklenmezse site yine çalışır, yalnızca açılışta işlenecek süre zamanla uzar.
+4. Servisin **Environment → Secret Files** bölümüne `database_url` adlı bir gizli dosya ekle ve içine aynı adresi yaz. Derleme, geçmişi bu adresle o güne kadar ilerletir; adres imaja yazılmaz. Eklenmezse site yine çalışır, yalnızca açılışta işlenecek süre zamanla uzar. Dosya sonradan eklenir veya değiştirilirse **Clear build cache & deploy** ile derlenmelidir; yoksa ilerletme adımı önbellekten gelir.
 5. İlk derleme, bir yıllık geçmişi ürettiği için 10–15 dakika sürer.
 
-**Aylık yeniden derleme:** `.github/workflows/aylik-derleme.yml` her ayın başında Render'da önbelleği temizleyerek yeniden derleme başlatır; böylece açılışta işlenecek süre en fazla bir ay olur. Çalışması için GitHub deposunun **Settings → Secrets and variables → Actions** bölümüne iki sır eklenir:
+**Haftalık yeniden derleme:** `.github/workflows/haftalik-derleme.yml` her pazartesi Render'da önbelleği temizleyerek yeniden derleme başlatır; böylece açılışta işlenecek süre en fazla bir hafta olur. Çalışması için GitHub deposunun **Settings → Secrets and variables → Actions** bölümüne iki sır eklenir:
 - `RENDER_API_KEY`: Render hesap ayarlarından oluşturulan API anahtarı
 - `RENDER_SERVIS_ID`: servisin kimliği (`srv-…`; servis sayfasının adresinde görünür)
 
 İş, **Actions** sekmesinden elle de çalıştırılabilir. GitHub, 60 gün hiç etkinlik olmayan depolarda zamanlanmış işleri durdurur.
 
-Render'ın ücretsiz planında site 15 dakika ziyaret olmazsa uyur. İlk açılışta sunucu aradaki süreyi işleyerek yetişir; bu sırada sayfalar açılır ama ziyaretçi işlemleri birkaç saniye bekletilir.
+Render'ın ücretsiz planında site 15 dakika ziyaret olmazsa uyur. İlk açılışta sunucu aradaki süreyi işleyerek yetişir; bu sırada sayfalar açılır ama ziyaretçi işlemleri kabul edilmez. Ücretsiz planın işlemcisinde yetişme, işlenecek her gün için yaklaşık 5 saniye sürer.
 
 ## Yatırım hesabı bağlantısı
 

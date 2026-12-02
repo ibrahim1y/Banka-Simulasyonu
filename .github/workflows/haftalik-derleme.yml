@@ -1,16 +1,16 @@
-# Her ayın başında Render'da önbelleği temizleyerek yeniden derleme başlatır.
-# Derleme, bankayı o güne kadar ilerlettiği için sunucunun açılışta yetişmesi gereken süre en fazla bir ay olarak kalır.
+# Her pazartesi Render'da önbelleği temizleyerek yeniden derleme başlatır.
+# Derleme, bankayı o güne kadar ilerlettiği için sunucunun açılışta yetişmesi gereken süre en fazla bir hafta olarak kalır.
 # Önbellek temizlenmezse ilerletme adımı önbellekten gelir ve hiçbir şey ilerlemez.
 #
 # Gerekli depo sırları (Settings → Secrets and variables → Actions):
 #   RENDER_API_KEY   : Render hesap ayarlarından oluşturulan API anahtarı
 #   RENDER_SERVIS_ID : Render'daki servisin kimliği (srv-... biçiminde)
 # Sırlar tanımlı değilse iş hiçbir şey yapmadan biter.
-name: Aylık yeniden derleme
+name: Haftalık yeniden derleme
 
 on:
   schedule:
-    - cron: "0 1 1 * *"  # her ayın 1'i, 01:00 UTC (04:00 İstanbul)
+    - cron: "0 1 * * 1"  # her pazartesi, 01:00 UTC (04:00 İstanbul)
   workflow_dispatch:
 
 jobs:

@@ -41,11 +41,20 @@ class KartDurumuIstegi(BaseModel):
     durum: Literal["AKTIF", "BLOKE"]
 
 
-def servis(request: Request, sim=Depends(simulasyon)) -> ZiyaretciServisi:
+def ziyaretci_acik(sim=Depends(simulasyon)) -> None:
+    """Yetişme sürerken veya olay günlüğü yokken ziyaretçi müşterileri veritabanında bulunmaz. Bu durumda anahtar
+    "tanınmadı" (401) denmez, "şu an hizmet verilemiyor" (503) denir; arayüz 401'de anahtarı sildiği için bu ayrım önemlidir."""
+    try:
+        sim.ziyaretci_denetimi()
+    except SimulasyonHazirDegil as hata:
+        raise HTTPException(503, str(hata)) from hata
+
+
+def servis(request: Request, _=Depends(ziyaretci_acik)) -> ZiyaretciServisi:
     return request.app.state.ziyaretci
 
 
-def musteri(db=Depends(okuma_db), x_ziyaretci_anahtar: str | None = Header(default=None)) -> int:
+def musteri(_=Depends(ziyaretci_acik), db=Depends(okuma_db), x_ziyaretci_anahtar: str | None = Header(default=None)) -> int:
     if not x_ziyaretci_anahtar:
         raise HTTPException(401, "Ziyaretçi anahtarı gerekli")
     satir = db.execute("SELECT id FROM musteriler WHERE ziyaretci_anahtar_ozeti = ?",

@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from olay_gunlugu import PostgresOlayGunlugu
+from olay_gunlugu import PostgresOlayGunlugu, hata_ozeti
 from para import gun_baslangici
 from simulasyon import OlayGunlugu, Simulasyon, durum_oku
 from ziyaretci import ZiyaretciServisi
@@ -59,7 +59,11 @@ def main() -> None:
     if not argumanlar.adres_dosyasi.exists() or not argumanlar.adres_dosyasi.read_text(encoding="utf-8").strip():
         print("Olay günlüğü adresi verilmedi; veritabanı ilerletilmeden bırakıldı.")
         return
-    gunluk_deposu = PostgresOlayGunlugu(argumanlar.adres_dosyasi.read_text(encoding="utf-8").strip())
+    try:
+        gunluk_deposu = PostgresOlayGunlugu(argumanlar.adres_dosyasi.read_text(encoding="utf-8").strip())
+    except Exception as hata:  # noqa: BLE001
+        # Derleme durur ve yayındaki sürüm çalışmaya devam eder. Adres (şifre) derleme günlüğüne yazılmaz.
+        sys.exit(f"Olay günlüğüne bağlanılamadı: {hata_ozeti(hata)}")
     hedef = gun_baslangici(int(time.time())) - 1
     bas = time.monotonic()
     onceki, yeni = ilerlet(argumanlar.veritabani, gunluk_deposu, hedef)

@@ -33,6 +33,9 @@ class BellekGunlugu:
         self.kayitlar.append(KayitliOlay(len(self.kayitlar) + 1, zaman, tur, dict(veri)))
         return len(self.kayitlar)
 
+    def denetle(self):
+        pass
+
     def olaylar(self, sonra):
         return [o for o in self.kayitlar if o.zaman > sonra]
 

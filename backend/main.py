@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import api_panel
 import api_ziyaretci
 import koruma
-from olay_gunlugu import gunluk_ac
+from olay_gunlugu import gunluk_ac, hata_ozeti
 from simulasyon import Simulasyon, calisma_kopyasi_ac
 from ziyaretci import ZiyaretciServisi
 
@@ -39,7 +39,15 @@ async def omur(app: FastAPI):
     app.state.ziyaretci = None
     if TEMEL_VERITABANI.exists():
         db = calisma_kopyasi_ac(TEMEL_VERITABANI, CALISMA_VERITABANI)
-        simulasyon = Simulasyon(db, gunluk_ac(YEREL_OLAY_GUNLUGU))
+        # Olay günlüğüne ulaşılamazsa site kapanmaz; panel çalışır, yalnızca ziyaretçi işlemleri durur.
+        try:
+            gunluk_deposu = gunluk_ac(YEREL_OLAY_GUNLUGU)
+        except Exception as hata:  # noqa: BLE001 - nedeni ne olursa olsun panel açılmalı
+            gunluk.error("Olay günlüğü açılamadı, ziyaretçi işlemleri kapalı: %s", hata_ozeti(hata))
+            gunluk_deposu = None
+        simulasyon = Simulasyon(db, gunluk_deposu)
+        if gunluk_deposu is None:
+            simulasyon.ziyaretcileri_kapat()
         # Ziyaretçi olay türleri, günlük yeniden oynatılmadan önce tanımlanmalı.
         app.state.ziyaretci = ZiyaretciServisi(simulasyon)
         # Açılıştaki yetişme bellekte yapılır, birkaç kat daha hızlıdır.

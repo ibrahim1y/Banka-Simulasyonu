@@ -33,6 +33,10 @@ class SqliteOlayGunlugu:
             return self.db.execute("INSERT INTO ziyaretci_olaylari (zaman, tur, veri) VALUES (?, ?, ?)",
                                    (zaman, tur, json.dumps(veri, ensure_ascii=False))).lastrowid
 
+    def denetle(self) -> None:
+        with self._kilit:
+            self.db.execute("SELECT 1")
+
     def olaylar(self, sonra: int) -> list[KayitliOlay]:
         with self._kilit:
             satirlar = self.db.execute(
@@ -79,11 +83,23 @@ class PostgresOlayGunlugu:
             return self._calistir("INSERT INTO ziyaretci_olaylari (zaman, tur, veri) VALUES (%s, %s, %s) RETURNING sira",
                                   (zaman, tur, json.dumps(veri, ensure_ascii=False)))[0][0]
 
+    def denetle(self) -> None:
+        with self._kilit:
+            self._calistir("SELECT 1", ())
+
     def olaylar(self, sonra: int) -> list[KayitliOlay]:
         with self._kilit:
             satirlar = self._calistir(
                 "SELECT sira, zaman, tur, veri FROM ziyaretci_olaylari WHERE zaman > %s ORDER BY sira", (sonra,))
         return [KayitliOlay(s[0], s[1], s[2], s[3] if isinstance(s[3], dict) else json.loads(s[3])) for s in satirlar]
+
+
+def hata_ozeti(hata: Exception) -> str:
+    """Günlüklere yazılabilecek hata özeti. Adres yanlış biçimdeyse psycopg mesajı adresi (şifreyle) aynen içerir;
+    bu yüzden ayrıntı yalnızca bağlantı hatalarında verilir."""
+    if any(sinif.__name__ == "OperationalError" for sinif in type(hata).__mro__):
+        return f"{type(hata).__name__}: {hata}"
+    return f"{type(hata).__name__} (adresin biçimini denetleyin: postgresql:// ile başlamalı, tırnak veya ek metin içermemeli)"
 
 
 def gunluk_ac(yerel_yol: Path):

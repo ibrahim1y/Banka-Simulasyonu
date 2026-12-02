@@ -1,5 +1,6 @@
 # Ziyaretçi uçlarının ve olay günlüğünün testleri.
 import os
+import time
 import unittest
 
 from fastapi.testclient import TestClient
@@ -10,7 +11,7 @@ import koruma
 import main
 import ziyaretci
 from islem_motoru import GUN, tutarlilik_denetimi
-from olay_gunlugu import PostgresOlayGunlugu, SqliteOlayGunlugu
+from olay_gunlugu import PostgresOlayGunlugu, SqliteOlayGunlugu, hata_ozeti
 from simulasyon import Simulasyon, calisma_kopyasi_ac
 from test_simulasyon import SahteSaat
 from test_uretici import _ozet
@@ -180,6 +181,69 @@ class ZiyaretciTestleri(unittest.TestCase):
     def test_simulasyon_hazir_degilken_503(self):
         self.sim.hazir = False
         self._havale(100, kod=503)
+
+    def test_yetisirken_anahtar_reddedilmez_hizmet_verilemiyor_denir(self):
+        # 401 dönseydi arayüz anahtarı silerdi ve ziyaretçi müşterisini kaybederdi.
+        self.sim.hazir = False
+        self._al("/api/ben", 503)
+        self.sim.hazir = True
+        self.assertEqual(self._al("/api/ben")["id"], self.ben["id"])
+
+    def test_gunluk_yoksa_panel_calisir_ziyaretci_islemleri_kapanir(self):
+        self.sim.ziyaretcileri_kapat()
+        self._al("/api/ben", 503)
+        self._havale(100, kod=503)
+        self._gonder("/api/ziyaretci", None, 503)
+        self._al("/api/panel/ozet")
+        self._al("/api/panel/islemler?adet=5")
+        self.assertFalse(self._al("/api/durum")["ziyaretci_acik"])
+        once = self.sim.imlec
+        self.sim.ilerle(once + 3600)
+        self.assertEqual(self.sim.imlec, once + 3600)
+
+    def test_gunluge_ulasilamazsa_islem_uygulanmaz_baglanti_gelince_surer(self):
+        def ulasilamiyor():
+            raise OSError("bağlantı yok")
+
+        self.gunluk_deposu.denetle = ulasilamiyor
+        self._havale(1_000 * TL, kod=503)
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), 25_000 * TL)
+        del self.gunluk_deposu.denetle
+        self.assertEqual(self._havale(1_000 * TL)["karar"], "ONAY")
+
+    def test_gunluge_yazilamazsa_ziyaretci_islemleri_durur(self):
+        def yazilamiyor(*_):
+            raise OSError("bağlantı koptu")
+
+        self.gunluk_deposu.ekle = yazilamiyor
+        self._havale(1_000 * TL, kod=503)
+        self.assertFalse(self.sim.ziyaretci_acik)
+        self._havale(1_000 * TL, kod=503)
+        # yeniden açılışta günlükteki durum esas alınır: yazılamayan havale yoktur
+        del self.gunluk_deposu.ekle
+        self.sim = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), 25_000 * TL)
+
+    def test_acilista_gunluk_okunamazsa_simulasyon_yine_yetisir(self):
+        def okunamiyor(sonra):
+            raise OSError("bağlantı yok")
+
+        self.gunluk_deposu.olaylar = okunamiyor
+        yol = deneme_ortami.KLASOR / "ziyaretci-gunluksuz.sqlite"
+        sim = Simulasyon(calisma_kopyasi_ac(self.temel, yol), self.gunluk_deposu, self.saat)
+        ziyaretci.ZiyaretciServisi(sim)
+        sim.baslat(aralik=0.01)
+        self.addCleanup(sim.db.close)
+        self.addCleanup(sim.durdur)
+        for _ in range(3000):
+            if sim.hazir:
+                break
+            time.sleep(0.01)
+        self.assertTrue(sim.hazir)
+        self.assertFalse(sim.ziyaretci_acik)
+
+    def test_hata_ozeti_adresi_sizdirmaz(self):
+        self.assertNotIn("gizli", hata_ozeti(ValueError("postgresql://kullanici:gizli@sunucu/db")))
 
     def test_sunucu_yeniden_acilinca_ziyaretci_islemleri_geri_gelir(self):
         self._havale(1_000 * TL)

@@ -40,9 +40,19 @@ class OlayGunlugu(Protocol):
 
     def olaylar(self, sonra: int) -> Iterable[KayitliOlay]: ...
 
+    def denetle(self) -> None:
+        """Günlüğe şu an yazılabiliyorsa sessizce döner, ulaşılamıyorsa hata fırlatır."""
+
 
 class SimulasyonHazirDegil(RuntimeError):
     """Simülasyon henüz geçmişe yetişmediği için ziyaretçi işlemi kabul edilemiyorsa fırlatılır."""
+
+
+class ZiyaretciKapali(SimulasyonHazirDegil):
+    """Olay günlüğüne ulaşılamadığı için ziyaretçi işlemleri durdurulmuşsa fırlatılır. Panel bundan etkilenmez."""
+
+
+ZIYARETCI_KAPALI_MESAJI = "Ziyaretçi işlemleri geçici olarak kapalı, lütfen daha sonra tekrar deneyin"
 
 
 def calisma_kopyasi_ac(temel: Path, calisma: Path) -> sqlite3.Connection:
@@ -83,6 +93,8 @@ class Simulasyon:
         self.kilit = threading.RLock()
         self.imlec = int(durum_oku(db)["son_islenen_zaman"])  # bu ana kadarki (dahil) bütün olaylar işlendi
         self.hazir = False
+        # Olay günlüğü okunamadan açılan sunucuda ziyaretçi müşterileri eksiktir; yeniden başlatılana kadar kapalı kalır.
+        self.ziyaretci_acik = True
         self._plan_gunu: int | None = None
         self._plan: list[PlanliOlay] = []
         self._plan_sirasi = 0
@@ -96,16 +108,42 @@ class Simulasyon:
         """Bir ziyaretçi olay türünü ve onu uygulayan fonksiyonu kaydeder. Fonksiyon (zaman, veri) alır."""
         self._ziyaretci_uygulayicilari[tur] = uygulayici
 
+    def ziyaretcileri_kapat(self) -> None:
+        """Ziyaretçi işlemlerini sunucu yeniden başlatılana kadar durdurur. Simülasyon ve panel çalışmaya devam eder."""
+        self.ziyaretci_acik = False
+        self.gunluk_deposu = None
+
+    def ziyaretci_denetimi(self) -> None:
+        """Ziyaretçiye şu an hizmet verilebiliyor mu? Verilemiyorsa nedenini anlatan hatayı fırlatır."""
+        if not self.ziyaretci_acik:
+            raise ZiyaretciKapali(ZIYARETCI_KAPALI_MESAJI)
+        if not self.hazir:
+            raise SimulasyonHazirDegil("Simülasyon güncelleniyor, birkaç dakika içinde tekrar deneyin")
+
     def ziyaretci_olayi(self, tur: str, veri: dict):
         """Canlı bir ziyaretçi olayını uygular ve günlüğe yazar. Uygulayıcının döndürdüğü sonucu döner."""
         with self.kilit:
-            if not self.hazir:
-                raise SimulasyonHazirDegil("Simülasyon güncelleniyor, birkaç saniye sonra tekrar deneyin")
+            self.ziyaretci_denetimi()
+            if self.gunluk_deposu is not None:
+                # Günlüğe yazılamayacak işlem hiç uygulanmaz; yoksa yeniden açılışta kaybolurdu.
+                # Bağlantı geri gelince işlemler kendiliğinden yeniden kabul edilir.
+                try:
+                    self.gunluk_deposu.denetle()
+                except Exception as hata:
+                    gunluk.error("Olay günlüğüne ulaşılamıyor (%s), ziyaretçi işlemi kabul edilmedi", type(hata).__name__)
+                    raise ZiyaretciKapali(ZIYARETCI_KAPALI_MESAJI) from hata
             zaman = max(int(self.saat()), self.imlec)
             self.ilerle(zaman)
             sonuc = self._ziyaretci_uygulayicilari[tur](zaman, veri)
             if self.gunluk_deposu is not None:
-                self.gunluk_deposu.ekle(zaman, tur, veri)
+                try:
+                    self.gunluk_deposu.ekle(zaman, tur, veri)
+                except Exception as hata:
+                    # İşlem uygulandı ama günlüğe yazılamadı: bellekteki durum artık günlükten ileride.
+                    # Fark büyümesin diye ziyaretçi işlemleri durdurulur; yeniden açılışta günlükteki durum esas alınır.
+                    gunluk.error("Ziyaretçi olayı günlüğe yazılamadı (%s), ziyaretçi işlemleri durduruldu", type(hata).__name__)
+                    self.ziyaretcileri_kapat()
+                    raise ZiyaretciKapali(ZIYARETCI_KAPALI_MESAJI) from hata
             return sonuc
 
     # ---------- saat ----------
@@ -194,6 +232,7 @@ class Simulasyon:
 
         def calis():
             try:
+                self._gunlugu_dene()
                 if bellekte:
                     self.bellekte_yetis()
                 else:
@@ -205,6 +244,16 @@ class Simulasyon:
 
         self._is_parcacigi = threading.Thread(target=calis, name="simulasyon", daemon=True)
         self._is_parcacigi.start()
+
+    def _gunlugu_dene(self) -> None:
+        """Yetişmeden önce günlüğün okunabildiğini dener. Okunamıyorsa simülasyon ziyaretçi olayları olmadan sürer."""
+        if self.gunluk_deposu is None:
+            return
+        try:
+            list(self.gunluk_deposu.olaylar(sonra=self.imlec))
+        except Exception as hata:
+            gunluk.error("Olay günlüğü okunamadı (%s), ziyaretçi işlemleri kapalı", type(hata).__name__)
+            self.ziyaretcileri_kapat()
 
     def durdur(self) -> None:
         self._durdur.set()

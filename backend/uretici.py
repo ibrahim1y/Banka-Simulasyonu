@@ -108,6 +108,18 @@ HAFTA_SONU_ARTISI = {"RESTORAN": 1.4, "EGLENCE": 1.6, "GIYIM": 1.3, "ULASIM": 0.
 FATURA_ORTALAMALARI = {"ELEKTRIK": 800, "SU": 350, "DOGALGAZ": 900, "INTERNET": 550, "TELEFON": 500}
 DOGALGAZ_MEVSIM = {1: 2.6, 2: 2.3, 3: 1.8, 4: 1.1, 5: 0.5, 6: 0.3, 7: 0.25, 8: 0.25, 9: 0.35, 10: 0.8, 11: 1.6, 12: 2.4}
 
+# Harcamanın gelire bağlanması.
+# HEDEF_HARCAMA_ORANI: zorunlu giderlerden (fatura, kira, harçlık) sonra kalan paranın kartla harcanan kısmı.
+# DENGE_AYLARI: müşterinin elinde tutmaya çalıştığı para, aylık gelirinin katı olarak (değer, ağırlık). Elinde bundan fazlası
+# varsa daha çok, azı varsa daha az harcar; bakiyeler yıllar içinde sınırsız büyümez. Düşük değerler maaştan maaşa yaşayanlardır.
+HEDEF_HARCAMA_ORANI = 0.95
+DENGE_AYLARI = ((0.1, 25), (0.5, 25), (1.2, 30), (2.5, 20))
+HARCAMA_KATSAYISI_SINIRI = (0.2, 6.0)
+# Kredi kartı borcu ödenirken vadesiz hesapta bırakılan pay (aylık gelire oranla); faturalar karşılıksız kalmasın.
+KK_ODEMEDE_KALAN_PAY = 0.15
+# Aile, harçlığı ancak gelirinin bu oranını aşmıyorsa öder; aşıyorsa öğrenci burs alır.
+HARCLIK_EN_FAZLA_PAY = 0.35
+
 SISTEM_HESAPLARI = (("ACILIS", "Açılış Bakiyeleri"), ("EMEKLI", "Emekli Maaş Ödemeleri"),
                     ("BURS", "Burs ve Destek Ödemeleri"), ("POS", "POS Tahsilatları"))
 
@@ -213,6 +225,7 @@ class Ozellikler:
     kira_gunu: int
     kk_odeme_gunu: int
     faturalar: tuple[tuple[str, int], ...]  # (kurum kodu, ayın günü)
+    denge_ay: float  # elinde tutmaya çalıştığı para (aylık gelirin katı)
 
 
 @lru_cache(maxsize=None)
@@ -231,7 +244,34 @@ def musteri_ozellikleri(tohum: int, musteri_id: int, profil_adi: str) -> Ozellik
     kira = _kurus(gelir / 100 * rng.uniform(0.22, 0.38))
     kurumlar = ("INTERNET", "TELEFON") if profil_adi == "OGRENCI" else tuple(k for k, _ in FATURA_KURUMLARI)
     faturalar = tuple((k, rng.randint(3, 25)) for k in kurumlar)
-    return Ozellikler(gelir, gelir_turu, gelir_gunu, isveren, kira, rng.randint(1, 5), rng.randint(5, 25), faturalar)
+    return Ozellikler(gelir, gelir_turu, gelir_gunu, isveren, kira, rng.randint(1, 5), rng.randint(5, 25), faturalar,
+                      _agirlikli(rng, DENGE_AYLARI))
+
+
+@lru_cache(maxsize=None)
+def beklenen_kart_harcamasi(profil_adi: str) -> float:
+    """Profilin katsayısız (1.0) ortalama aylık kart harcaması, kuruş."""
+    profil = PROFILLER[profil_adi]
+    toplam_agirlik = sum(profil.kategori_agirliklari.values())
+    ortalama_tl = sum(agirlik / toplam_agirlik * TUTAR_DAGILIMI[k][0] * math.exp(TUTAR_DAGILIMI[k][1] ** 2 / 2)
+                      for k, agirlik in profil.kategori_agirliklari.items())
+    return 30.4 * profil.harcama_hizi * ortalama_tl * profil.harcama_carpani * 100
+
+
+def aylik_fatura(oz: "Ozellikler") -> float:
+    mevsim = sum(DOGALGAZ_MEVSIM.values()) / 12
+    return sum(FATURA_ORTALAMALARI[kod] * 1.025 * (mevsim if kod == "DOGALGAZ" else 1.0) for kod, _ in oz.faturalar) * 100
+
+
+def harcama_katsayisi(profil_adi: str, gelir: float, zorunlu_gider: float, net_varlik: float,
+                      denge_ay: float) -> float:
+    """Müşterinin kart harcamasının, profilinin ortalamasına göre katı.
+    gelir ve zorunlu_gider aylık; net_varlik vadesiz bakiye eksi kart borcudur (hepsi kuruş)."""
+    en_az, en_cok = HARCAMA_KATSAYISI_SINIRI
+    harcanabilir = max(gelir - zorunlu_gider, 0.1 * gelir)
+    katsayi = HEDEF_HARCAMA_ORANI * harcanabilir / beklenen_kart_harcamasi(profil_adi)
+    doluluk = net_varlik / max(denge_ay * gelir, 1.0)
+    return min(max(katsayi * min(max(0.6 + 0.4 * doluluk, 0.5), 2.0), en_az), en_cok)
 
 
 # ---------------------------------------------------------------------------
@@ -337,6 +377,7 @@ def _tanidiklari_kur(db: sqlite3.Connection, rng: random.Random, musteriler: lis
             ev_sahipleri.setdefault(sehir, []).append(musteri_id)
     hepsi = [m[0] for m in musteriler]
     butun_ev_sahipleri = [e for liste in ev_sahipleri.values() for e in liste]
+    kiraci_sayisi: dict[int, int] = {}
 
     for musteri_id, soyad, sehir, profil_adi, oz, kiraci, _, _ in musteriler:
         # Aynı şehirde aynı soyadını taşıyanlar arasından aile bağları kurulur.
@@ -356,7 +397,10 @@ def _tanidiklari_kur(db: sqlite3.Connection, rng: random.Random, musteriler: lis
             adaylar = ev_sahipleri.get(sehir) or butun_ev_sahipleri
             adaylar = [a for a in adaylar if a != musteri_id]
             if adaylar:
-                ev_sahibi = rng.choice(adaylar)
+                # Kiracılar ev sahiplerine dengeli dağılır; kira geliri birkaç kişide birikmez.
+                en_az = min(kiraci_sayisi.get(a, 0) for a in adaylar)
+                ev_sahibi = rng.choice([a for a in adaylar if kiraci_sayisi.get(a, 0) == en_az])
+                kiraci_sayisi[ev_sahibi] = en_az + 1
                 db.execute("INSERT OR REPLACE INTO tanidiklar VALUES (?, ?, 'EV_SAHIBI')", (musteri_id, ev_sahibi))
         if profil_adi == "OGRENCI" and not aile:
             # Ailesi bankada olmayan öğrenciye harçlık gönderen bir aile büyüğü atanır.
@@ -404,13 +448,18 @@ class Planlayici:
 
     def gunu_planla(self, gun_baslangici: int) -> list[PlanliOlay]:
         a = self.ayar
-        rng = _rng(a.tohum, "gun", gun_baslangici)
         yerel = istanbul_saati(gun_baslangici)
         hafta_sonu = yerel.weekday() >= 5
         olaylar: list[PlanliOlay] = []
 
+        # Harcama bakiyeye bağlı olduğu için her müşterinin kendi rastgele sayı dizisi ve sıra numarası vardır.
+        # Bir müşterinin bakiyesindeki değişiklik (ör. ziyaretçiden gelen para) yalnızca onun planını etkiler.
+        sahip, sayac, rng = 0, 0, _rng(a.tohum, "gun", gun_baslangici)
+
         def ekle(saniye: int, tur: str, musteri_id: int, *veri) -> None:
-            olaylar.append(PlanliOlay(gun_baslangici + saniye, len(olaylar), tur, musteri_id, veri))
+            nonlocal sayac
+            olaylar.append(PlanliOlay(gun_baslangici + saniye, sahip * 1000 + sayac, tur, musteri_id, veri))
+            sayac += 1
 
         def rastgele_an(bas_saat: float, bit_saat: float) -> int:
             return rng.randrange(int(bas_saat * SAAT), int(bit_saat * SAAT))
@@ -431,7 +480,29 @@ class Planlayici:
             " AND y.son_kullanma > k.son_kullanma) ORDER BY k.id", (ay,)).fetchall()
         if yerel.day == 20:
             for kart_id, musteri_id in yenilenecek:
+                sahip, sayac, rng = musteri_id, 900, _rng(a.tohum, "yenile", gun_baslangici, kart_id)
                 ekle(rastgele_an(9, 17), "KART_YENILE", musteri_id, kart_id)
+
+        # Kişilerin düzenli gelir ve giderleri: kira alanlar, harçlık verenler ve net varlıklar.
+        ozellikler = {m["id"]: musteri_ozellikleri(a.tohum, m["id"], m["profil"]) for m in musteriler if not m["ziyaretci"]}
+        profiller = {m["id"]: m["profil"] for m in musteriler}
+        kira_geliri: dict[int, int] = {}
+        harclik_gideri: dict[int, int] = {}
+        harclik_veren: dict[int, int] = {}
+        for m_id, oz in ozellikler.items():
+            for t, iliski in tanidiklar.get(m_id, []):
+                if iliski == "EV_SAHIBI":
+                    kira_geliri[t] = kira_geliri.get(t, 0) + oz.kira_kurus
+            if oz.gelir_turu == "AILE":
+                adaylar = [t for t, iliski in tanidiklar.get(m_id, []) if iliski == "AILE" and t in ozellikler
+                           and profiller[t] != "OGRENCI"
+                           and ozellikler[t].aylik_gelir_kurus * HARCLIK_EN_FAZLA_PAY >= oz.aylik_gelir_kurus]
+                if adaylar:
+                    veren = max(adaylar, key=lambda t: (ozellikler[t].aylik_gelir_kurus, -t))
+                    harclik_veren[m_id] = veren
+                    harclik_gideri[veren] = harclik_gideri.get(veren, 0) + oz.aylik_gelir_kurus
+        net_varlik = dict(self.db.execute(
+            "SELECT musteri_id, SUM(bakiye_kurus) FROM hesaplar WHERE musteri_id IS NOT NULL GROUP BY musteri_id").fetchall())
 
         k = a.kasitli_carpan
         for musteri in musteriler:
@@ -439,8 +510,9 @@ class Planlayici:
             if ziyaretci:
                 continue  # ziyaretçinin hesabını yalnızca ziyaretçi kullanır
             profil = PROFILLER[profil_adi]
-            oz = musteri_ozellikleri(a.tohum, musteri_id, profil_adi)
+            oz = ozellikler[musteri_id]
             yakinlar = tanidiklar.get(musteri_id, [])
+            sahip, sayac, rng = musteri_id, 0, _rng(a.tohum, "gun", gun_baslangici, musteri_id)
 
             # gelir
             if oz.gelir_turu in ("MAAS", "EMEKLI") and yerel.day == oz.gelir_gunu:
@@ -450,9 +522,8 @@ class Planlayici:
                 tutar = _kurus(oz.aylik_gelir_kurus / 100 / 4.3 * rng.uniform(0.6, 1.4))
                 ekle(rastgele_an(9, 12), "MAAS", musteri_id, "POS Tahsilatları", tutar, "İşletme geliri aktarımı")
             elif oz.gelir_turu == "AILE" and yerel.day == oz.gelir_gunu:
-                aile = [t for t, iliski in yakinlar if iliski == "AILE"]
-                if aile:
-                    ekle(rastgele_an(10, 20), "HAVALE", aile[0], musteri_id, oz.aylik_gelir_kurus, "Harçlık", False)
+                if musteri_id in harclik_veren:
+                    ekle(rastgele_an(10, 20), "HAVALE", harclik_veren[musteri_id], musteri_id, oz.aylik_gelir_kurus, "Harçlık", False)
                 else:
                     ekle(rastgele_an(9, 12), "MAAS", musteri_id, "Burs ve Destek Ödemeleri", oz.aylik_gelir_kurus,
                          "Burs ödemesi")
@@ -471,12 +542,17 @@ class Planlayici:
                 ekle(rastgele_an(9, 22), "KK_ODEME", musteri_id)
 
             # kart harcamaları
-            for _ in range(_poisson(rng, profil.harcama_hizi * (1.15 if hafta_sonu else 1.0))):
+            # Katsayının yarısı harcama sıklığına, yarısı tutara yansır.
+            zorunlu = (aylik_fatura(oz) + (oz.kira_kurus if ev_sahibi is not None else 0) + harclik_gideri.get(musteri_id, 0)
+                       + profil.p2p_olasiligi * 30.4 * 826_00)
+            katsayi = math.sqrt(harcama_katsayisi(profil_adi, oz.aylik_gelir_kurus + kira_geliri.get(musteri_id, 0), zorunlu,
+                                                  net_varlik.get(musteri_id, 0), oz.denge_ay))
+            for _ in range(_poisson(rng, profil.harcama_hizi * katsayi * (1.15 if hafta_sonu else 1.0))):
                 kategori = _agirlikli(rng, profil.kategori_agirliklari)
                 if hafta_sonu and rng.random() > HAFTA_SONU_ARTISI.get(kategori, 1.0) / 1.6:
                     kategori = _agirlikli(rng, profil.kategori_agirliklari)
                 ortanca, yayilim = TUTAR_DAGILIMI[kategori]
-                tutar = _kurus(rng.lognormvariate(math.log(ortanca * profil.harcama_carpani), yayilim))
+                tutar = _kurus(rng.lognormvariate(math.log(ortanca * profil.harcama_carpani * katsayi), yayilim))
                 bas, bit, _ = rng.choices(SAAT_DAGILIMI[kategori], weights=[s[2] for s in SAAT_DAGILIMI[kategori]])[0]
                 tercih = "KREDI" if musteri_id in kredi_kartlilar and rng.random() < 0.55 else "BANKA"
                 if rng.random() < 0.004 * k:
@@ -576,7 +652,9 @@ class Uygulayici:
                                                musteri_id=m))
         if olay.tur == "KK_ODEME":
             vadesiz, kredi = self._hesap(m, "VADESIZ"), self._hesap(m, "KREDI_KARTI")
-            tutar = min(-kredi["bakiye_kurus"], vadesiz["bakiye_kurus"])
+            profil_adi = self.db.execute("SELECT profil FROM musteriler WHERE id = ?", (m,)).fetchone()[0]
+            kalan = int(musteri_ozellikleri(self.ayar.tohum, m, profil_adi).aylik_gelir_kurus * KK_ODEMEDE_KALAN_PAY)
+            tutar = min(-kredi["bakiye_kurus"], vadesiz["bakiye_kurus"] - kalan)
             if tutar <= 0:
                 return None
             return self.motor.isle(IslemIstegi(olay.zaman, "KREDI_KARTI_ODEME", "SIMULASYON", vadesiz["id"], kredi["id"],

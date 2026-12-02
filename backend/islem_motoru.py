@@ -26,6 +26,9 @@ class KuralAyarlari:
 
     havale_gunluk_limit_kurus: int = 5_000_000  # 50.000 TL
     olagandisi_carpan: int = 5
+    # Müşterinin o kategoride yeterli geçmişi yoksa bütün kart harcamalarıyla karşılaştırılır. Kategoriler arası
+    # doğal fark (giyim, marketten pahalıdır) uyarı üretmesin diye çarpan daha yüksektir.
+    olagandisi_genel_carpan: int = 10
     olagandisi_gecmis_gun: int = 90
     olagandisi_en_az_gecmis_islem: int = 5
     olagandisi_en_az_tutar_kurus: int = 100_000  # 1.000 TL; daha küçük tutarlar olağandışı sayılmaz
@@ -182,17 +185,13 @@ class IslemMotoru:
         sonuclar = []
 
         if istek.tur in ("KART_HARCAMA", "HAVALE") and istek.tutar_kurus >= a.olagandisi_en_az_tutar_kurus:
-            adet, ortalama = self.db.execute(
-                "SELECT COUNT(*), AVG(tutar_kurus) FROM islemler"
-                " WHERE musteri_id = ? AND tur = ? AND karar <> 'RET' AND zaman >= ? AND zaman < ?",
-                (istek.musteri_id, istek.tur, istek.zaman - a.olagandisi_gecmis_gun * GUN, istek.zaman),
-            ).fetchone()
+            adet, ortalama, carpan, neyin = self._olagandisi_olcusu(istek)
             # Geçmişi az olan müşteride ortalama anlamlı olmadığı için bu kural uygulanmaz.
-            if adet >= a.olagandisi_en_az_gecmis_islem and istek.tutar_kurus > ortalama * a.olagandisi_carpan:
+            if adet >= a.olagandisi_en_az_gecmis_islem and istek.tutar_kurus > ortalama * carpan:
                 sonuclar.append(KuralSonucu(
                     "OLAGANDISI_TUTAR", "UYARI",
-                    f"Tutar, son {a.olagandisi_gecmis_gun} günün ortalamasının ({kurus_bicimle(round(ortalama))}) "
-                    f"{a.olagandisi_carpan} katından fazla"))
+                    f"Tutar, son {a.olagandisi_gecmis_gun} gündeki {neyin} ortalamasının ({kurus_bicimle(round(ortalama))}) "
+                    f"{carpan} katından fazla"))
 
         # Reddedilen denemeler de sayılır; art arda denenen işlemler de şüphelidir.
         son_islemler = self.db.execute(
@@ -217,6 +216,27 @@ class IslemMotoru:
                 sonuclar.append(KuralSonucu(
                     "TEKRARLI_HAVALE", "UYARI", f"Aynı alıcıya son 1 saatte {ayni_aliciya + 1}. havale"))
         return sonuclar
+
+    def _olagandisi_olcusu(self, istek: IslemIstegi) -> tuple[int, float | None, int, str]:
+        """Tutarın karşılaştırılacağı geçmiş: (adet, ortalama, çarpan, açıklama).
+        Kart harcaması önce aynı kategorideki harcamalarla karşılaştırılır; orada geçmiş azsa bütün kart harcamalarına bakılır."""
+        a = self.ayarlar
+        bas = istek.zaman - a.olagandisi_gecmis_gun * GUN
+        if istek.tur == "KART_HARCAMA" and istek.is_yeri_id is not None:
+            adet, ortalama = self.db.execute(
+                "SELECT COUNT(*), AVG(i.tutar_kurus) FROM islemler i JOIN is_yerleri y ON y.id = i.is_yeri_id"
+                " WHERE i.musteri_id = ? AND i.tur = 'KART_HARCAMA' AND i.karar <> 'RET' AND i.zaman >= ? AND i.zaman < ?"
+                " AND y.kategori = (SELECT kategori FROM is_yerleri WHERE id = ?)",
+                (istek.musteri_id, bas, istek.zaman, istek.is_yeri_id)).fetchone()
+            if adet >= a.olagandisi_en_az_gecmis_islem:
+                return adet, ortalama, a.olagandisi_carpan, "aynı kategorideki harcamalarının"
+        adet, ortalama = self.db.execute(
+            "SELECT COUNT(*), AVG(tutar_kurus) FROM islemler"
+            " WHERE musteri_id = ? AND tur = ? AND karar <> 'RET' AND zaman >= ? AND zaman < ?",
+            (istek.musteri_id, istek.tur, bas, istek.zaman)).fetchone()
+        if istek.tur == "KART_HARCAMA":
+            return adet, ortalama, a.olagandisi_genel_carpan, "kart harcamalarının"
+        return adet, ortalama, a.olagandisi_carpan, "havalelerinin"
 
     @staticmethod
     def _karar(sonuclar: list[KuralSonucu]) -> str:

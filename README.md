@@ -42,7 +42,7 @@ istek → geçerlilik denetimi → uygunluk kuralları → karar (ONAY / UYARI /
 | Süresi dolmuş kart | RET | Son kullanma ayı geçmişse |
 | Kart günlük limiti | RET | Kartın o günkü harcamaları limiti aşacaksa |
 | Havale günlük limiti | RET | Hesabın o günkü havaleleri 50.000 TL'yi aşacaksa |
-| Olağandışı tutar | UYARI | Tutar, son 90 günün ortalamasının 5 katından fazlaysa |
+| Olağandışı tutar | UYARI | Tutar, son 90 gündeki aynı kategori harcamalarının (havalede havalelerin) ortalamasının 5 katından fazlaysa; kategoride geçmiş azsa bütün kart harcamalarının 10 katından fazlaysa |
 | Sık işlem | UYARI | Son 10 dakikada 5'ten fazla işlem varsa |
 | Gece yüksek tutar | UYARI | 00:00–05:59 arasında 5.000 TL ve üstü |
 | Tekrarlı havale | UYARI | Aynı alıcıya 1 saat içinde 3. havale |
@@ -57,13 +57,14 @@ Para hareketleri **çift taraflı** kaydedilir: her işlemin kayıtlarının top
 `backend/uretici.py` bütün bankayı tek bir tohumdan üretir; aynı tohum her seferinde aynı sonucu verir.
 
 - **Müşteriler:** 1.000 kişi. Ad, soyad ve şehir listelerden rastgele birleştirilir. Beş profil vardır: öğrenci, beyaz yaka, mavi yaka, esnaf ve emekli. Gelir, harcama sıklığı, kategori alışkanlıkları ve kredi kartı sahipliği profile göre değişir.
+- **Harcama dengesi:** kart harcaması kişinin gelirinden fatura, kira ve harçlık düşüldükten sonra kalana göre belirlenir. Her müşterinin elinde tutmaya çalıştığı bir para vardır; fazlası varsa daha çok, azı varsa daha az harcar. Böylece bakiyeler ne sıfıra yapışır ne de sınırsız büyür.
 - **Düzenli olaylar:** maaş ve emekli maaşı belirli günlerde yatar, esnaf haftalık gelir alır, öğrenciye ailesinden harçlık gelir. Fatura ve kira ayın belirli günlerinde ödenir; doğalgaz faturası kışın artar.
 - **Kart harcamaları:** kategoriye göre tutar (lognormal dağılım) ve saat dağılımı kullanılır; hafta sonu farkı vardır.
 - **Tanıdık ağı:** müşteriler aile, arkadaş, iş arkadaşı ve ev sahibi ilişkileriyle birbirine bağlıdır. Havaleler çoğunlukla bu ağ içinde olur.
 - **Kartlar:** süresi dolan kartlar yenilenir, kaybolan kartlar kapatılıp yenisi verilir.
 - **Kasıtlı uygunsuz işlemler:** uyarı akışı boş kalmasın diye küçük bir oranda üretilir. Örnekler: gece yüksek tutarlı alışveriş, kısa sürede art arda harcama, olağandışı büyük ödeme, eski kartla deneme.
 
-Bir yıllık geçmiş yaklaşık 650 bin işlem üretir. Bunların yaklaşık %2'si reddedilir, %1,3'ü uyarı alır. Veritabanı yaklaşık 180 MB tutar ve üretimi birkaç dakika sürer.
+Bir yıllık geçmiş yaklaşık 700 bin işlem üretir. Bunların yaklaşık %0,7'si reddedilir, %0,6'sı uyarı alır. Veritabanı yaklaşık 195 MB tutar ve üretimi birkaç dakika sürer.
 
 **Kurgusal veri biçimleri:**
 - Hesap numaraları `SIM-1000-000123` biçimindedir; gerçek bir IBAN'a benzemez.

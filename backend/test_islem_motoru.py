@@ -197,6 +197,34 @@ class UyariTestleri(MotorTemeli):
         self._gecmis_harcamalar(tutar=10 * TL)
         self.assertEqual(self._harca(900 * TL).karar, "ONAY")
 
+    def _is_yeri(self, kategori):
+        hesap = self._hesap("IS_YERI", sahip_turu="IS_YERI")
+        return hesap, self.db.execute("INSERT INTO is_yerleri (ad, kategori, sehir, hesap_id) VALUES ('Deneme', ?, 'Ankara', ?)",
+                                      (kategori, hesap)).lastrowid
+
+    def _kategoride_harca(self, yer, tutar, zaman):
+        return self.motor.isle(IslemIstegi(zaman, "KART_HARCAMA", "SIMULASYON", self.ali_vadesiz, yer[0], tutar, "Deneme",
+                                           musteri_id=self.ali, kart_id=self.ali_kart, is_yeri_id=yer[1]))
+
+    def test_olagandisi_tutar_ayni_kategoriyle_karsilastirilir(self):
+        # Ucuz market alışverişleri, olağan bir giyim harcamasını olağandışı göstermemeli.
+        market, giyim = self._is_yeri("MARKET"), self._is_yeri("GIYIM")
+        for gun in range(1, 11):
+            self._kategoride_harca(market, 100 * TL, OGLE - gun * 86400)
+        for gun in range(1, 6):
+            self._kategoride_harca(giyim, 1_000 * TL, OGLE - gun * 86400 + 7200)
+        self.assertEqual(self._kategoride_harca(giyim, 3_000 * TL, OGLE).karar, "ONAY")
+        sonuc = self._kategoride_harca(market, 1_200 * TL, OGLE + 3600)
+        self.assertEqual(self._kurallar(sonuc), {"OLAGANDISI_TUTAR"})
+        self.assertIn("aynı kategorideki", sonuc.kural_sonuclari[0].mesaj)
+
+    def test_kategoride_gecmis_yoksa_butun_harcamalara_daha_gevsek_bakilir(self):
+        market, giyim = self._is_yeri("MARKET"), self._is_yeri("GIYIM")
+        for gun in range(1, 11):
+            self._kategoride_harca(market, 200 * TL, OGLE - gun * 86400)
+        self.assertEqual(self._kategoride_harca(giyim, 1_900 * TL, OGLE).karar, "ONAY")  # 10 katın altında
+        self.assertEqual(self._kurallar(self._kategoride_harca(giyim, 6_000 * TL, OGLE + 3600)), {"OLAGANDISI_TUTAR"})
+
     def test_kisa_surede_cok_islem(self):
         for i in range(5):
             self.assertEqual(self._harca(10 * TL, zaman=OGLE + i * 60).karar, "ONAY")

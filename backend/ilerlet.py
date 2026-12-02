@@ -6,8 +6,7 @@
 # derleme gününün başına kadar getirir. Böylece açılışta yalnızca son derlemeden bu yana geçen süre işlenir.
 #
 # Hedef bilerek bir gün sınırıdır (derleme gününün başlangıcından bir saniye öncesi). Simülasyon her günü, o gün başlamadan
-# önceki durumla planlar; gün ortasında bırakılan bir veritabanı, o gün kart yenileme veya yeni ziyaretçi gibi olaylar varsa
-# sunucuda farklı bir plan üretebilirdi.
+# önceki durumla (bakiyeler dahil) planlar; gün ortasında bırakılan bir veritabanı sunucuda farklı bir plan üretirdi.
 #
 # Olay günlüğünün adresi derlemeye Render'ın gizli dosyası olarak verilir (/etc/secrets/database_url) ve imaja yazılmaz.
 # Adres yoksa (ör. CI'da veya yerel derlemede) veritabanı olduğu gibi bırakılır; ziyaretçi olaylarını bilmeden ilerletmek

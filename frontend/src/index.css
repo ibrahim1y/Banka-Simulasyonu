@@ -1,10 +1,39 @@
 @import "tailwindcss";
 
+/* Sayfaların renk ve yazı tipi. Tailwind'in gri (slate) ve deniz yeşili (teal) basamakları bu paletle değiştirildiği
+   için bütün sayfalar aynı tonları kullanır. Yazı tipleri siteyle birlikte sunulur, dışarıdan indirilmez. */
+@theme {
+  --font-sans: 'Inter Variable', Arial, sans-serif;
+  --font-baslik: 'Space Grotesk Variable', 'Inter Variable', Arial, sans-serif;
+  --color-slate-50: #f3f6f4;
+  --color-slate-100: #e7eeea;
+  --color-slate-200: #dbe4df;
+  --color-slate-300: #b9c8c0;
+  --color-slate-400: #8fa098;
+  --color-slate-500: #5a6a63;
+  --color-slate-600: #4a5a53;
+  --color-slate-700: #35443d;
+  --color-slate-800: #22302a;
+  --color-slate-900: #17221d;
+  --color-slate-950: #0e1613;
+  --color-teal-100: #dcebe4;
+  --color-teal-200: #b9d8ca;
+  --color-teal-400: #5cc3a0;
+  --color-teal-600: #14735d;
+  --color-teal-700: #0f5c4a;
+  --color-teal-800: #0a4336;
+  --color-teal-900: #0b352b;
+}
+
 /* Tema sistem ayarını izler. Tailwind'in dark: sınıfları prefers-color-scheme ile çalışır, varsayılan açık temadır. */
 :root {
   color-scheme: light dark;
 }
 
 body {
-  @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+  @apply bg-slate-50 font-sans text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+}
+
+h1, h2 {
+  font-family: var(--font-baslik);
 }

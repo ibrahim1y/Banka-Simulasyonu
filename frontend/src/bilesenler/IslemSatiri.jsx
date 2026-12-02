@@ -25,7 +25,7 @@ export default function IslemSatiri({ islem, musteriId, yeni = false, onSec, ayr
 
   return (
     <li
-      className={`flex items-start justify-between gap-3 py-2.5 ${yeni ? 'icerik-gecisi' : ''} ${
+      className={`flex items-start justify-between gap-3 py-3.5 ${yeni ? 'icerik-gecisi' : ''} ${
         onSec ? 'cursor-pointer rounded px-1 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none dark:hover:bg-slate-800/50 dark:focus:bg-slate-800/50' : ''
       }`}
       {...(onSec && {
@@ -36,7 +36,7 @@ export default function IslemSatiri({ islem, musteriId, yeni = false, onSec, ayr
       })}
     >
       <div className="min-w-0">
-        <p className="truncate text-sm font-medium">
+        <p className="truncate font-semibold">
           {musteriId === undefined ? (
             <>
               {islem.gonderen.ad} <span className="text-slate-400">→</span> {islem.alan.ad}
@@ -47,7 +47,7 @@ export default function IslemSatiri({ islem, musteriId, yeni = false, onSec, ayr
             karsiTaraf
           )}
         </p>
-        <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+        <p className="truncate text-sm text-slate-600 dark:text-slate-400">
           {altBilgi.join(' · ')}
           {islem.tur === 'HAVALE' && ` · ${islem.aciklama}`}
         </p>
@@ -58,7 +58,7 @@ export default function IslemSatiri({ islem, musteriId, yeni = false, onSec, ayr
         )}
       </div>
       <div className="shrink-0 text-right">
-        <p className={`text-sm font-semibold tabular-nums ${tutarRengi}`}>
+        <p className={`font-semibold tabular-nums ${tutarRengi}`}>
           {isaret}
           {kurusuBicimle(islem.tutar_kurus)}
         </p>

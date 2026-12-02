@@ -73,24 +73,27 @@ export default function YatirimHesabi({ hizmet, acik, yenile }) {
         </span>
       }
     >
-      <div className="space-y-3">
+      <div className="space-y-4">
         <p className="text-sm text-slate-600 dark:text-slate-300">
           Çekimi aşağıdaki yatırım ekranında onaylarsın. Tek seferde ve günde en fazla 300.000 TL.
         </p>
-        <label className="block space-y-1">
-          <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Aktarılacak tutar (TL)</span>
-          <input inputMode="decimal" placeholder="Örn. 1.000,00" value={tutar} onChange={(e) => setTutar(e.target.value)} className={girdiSinifi} />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={!acik || calisan !== null} onClick={() => aktar('gonder', hizmet.gonder)} className={birincilDugme}>
-            {calisan === 'gonder' ? 'Gönderiliyor…' : 'Yatırım hesabına gönder'}
-          </button>
-          <button type="button" disabled={!acik || calisan !== null} onClick={() => aktar('cek', hizmet.cek)} className={ikincilDugme}>
-            {calisan === 'cek' ? 'Onay bekleniyor…' : 'Bankaya çek'}
-          </button>
-          <button type="button" disabled={!acik || calisan !== null} onClick={bakiyeyiGoster} className={ikincilDugme}>
-            {calisan === 'bakiye' ? 'Soruluyor…' : 'Bakiyeyi göster'}
-          </button>
+        {/* Geniş ekranda tutar ve düğmeler tek satırdadır; yatırım ekranına yer kalır. */}
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="block min-w-56 flex-1 space-y-1">
+            <span className="text-sm text-slate-600 dark:text-slate-300">Aktarılacak tutar (TL)</span>
+            <input inputMode="decimal" placeholder="Örn. 1.000,00" value={tutar} onChange={(e) => setTutar(e.target.value)} className={girdiSinifi} />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={!acik || calisan !== null} onClick={() => aktar('gonder', hizmet.gonder)} className={birincilDugme}>
+              {calisan === 'gonder' ? 'Gönderiliyor…' : 'Yatırım hesabına gönder'}
+            </button>
+            <button type="button" disabled={!acik || calisan !== null} onClick={() => aktar('cek', hizmet.cek)} className={ikincilDugme}>
+              {calisan === 'cek' ? 'Onay bekleniyor…' : 'Bankaya çek'}
+            </button>
+            <button type="button" disabled={!acik || calisan !== null} onClick={bakiyeyiGoster} className={ikincilDugme}>
+              {calisan === 'bakiye' ? 'Soruluyor…' : 'Bakiyeyi göster'}
+            </button>
+          </div>
         </div>
         {calisan && <p className="text-xs text-slate-500 dark:text-slate-400">İşlem sürerken bu sayfadan çıkma.</p>}
         {bakiye && (

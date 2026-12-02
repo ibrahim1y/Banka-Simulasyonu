@@ -2,31 +2,36 @@ import { kullanilabilir } from '../../bicim.js';
 import { Kutu } from '../../bilesenler/ortak.jsx';
 import { kurusuBicimle } from '../../para.js';
 
-// Müşterinin hesaplarının bakiye özeti.
-export default function Hesaplarim({ hesaplar }) {
+// Vadesiz hesabın bakiyesi sayfanın en büyük öğesidir.
+export function VadesizBakiye({ hesap }) {
+  const [lira, kurus] = kurusuBicimle(hesap.bakiye_kurus).split(',');
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      {hesaplar.map((h) =>
-        h.tur === 'KREDI_KARTI' ? (
-          <Kutu key={h.id}>
-            <p className="text-sm text-slate-500 dark:text-slate-400">{h.ad}</p>
-            <p className="mt-1 text-2xl font-bold tabular-nums">{kurusuBicimle(0 - h.bakiye_kurus) /* sıfır borçta "-0" yazılmasın */}</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">güncel borç</p>
-            <p className="mt-2 text-sm">
-              Kullanılabilir limit: <span className="font-semibold tabular-nums">{kurusuBicimle(kullanilabilir(h))}</span>
-              <span className="text-slate-500 dark:text-slate-400"> / {kurusuBicimle(-h.alt_sinir_kurus)}</span>
-            </p>
-            <p className="mt-1 font-mono text-xs text-slate-500 dark:text-slate-400">{h.numara}</p>
-          </Kutu>
-        ) : (
-          <Kutu key={h.id}>
-            <p className="text-sm text-slate-500 dark:text-slate-400">{h.ad}</p>
-            <p className="mt-1 text-2xl font-bold tabular-nums">{kurusuBicimle(h.bakiye_kurus)}</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">bakiye</p>
-            <p className="mt-2 font-mono text-xs text-slate-500 dark:text-slate-400">{h.numara}</p>
-          </Kutu>
-        ),
-      )}
-    </div>
+    <section aria-label={hesap.ad}>
+      <p className="text-slate-600 dark:text-slate-300">Vadesiz hesabında</p>
+      <p className="mt-1 font-baslik text-5xl font-semibold tracking-tight tabular-nums sm:text-7xl">
+        {lira}
+        <span className="text-slate-500 dark:text-slate-400">,{kurus}</span>
+      </p>
+      <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+        {hesap.ad} · <span className="font-mono">{hesap.numara}</span>
+      </p>
+    </section>
+  );
+}
+
+// Kredi kartının borcu ve kalan limiti.
+export function KrediOzeti({ hesap }) {
+  return (
+    <Kutu>
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="font-semibold">{hesap.ad}</p>
+        <p className="font-baslik text-2xl font-semibold tabular-nums">{kurusuBicimle(0 - hesap.bakiye_kurus) /* sıfır borçta "-0" yazılmasın */}</p>
+      </div>
+      <p className="mt-1 text-right text-sm text-slate-600 dark:text-slate-400">güncel borç</p>
+      <p className="mt-3 text-sm">
+        Kullanılabilir limit: <span className="font-semibold tabular-nums">{kurusuBicimle(kullanilabilir(hesap))}</span>
+        <span className="text-slate-600 dark:text-slate-400"> / {kurusuBicimle(-hesap.alt_sinir_kurus)}</span>
+      </p>
+    </Kutu>
   );
 }

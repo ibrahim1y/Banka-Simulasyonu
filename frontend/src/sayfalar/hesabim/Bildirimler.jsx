@@ -30,7 +30,7 @@ export default function Bildirimler({ okunmamis, yenile }) {
         type="button"
         onClick={ac}
         aria-expanded={acik}
-        className="relative rounded-full border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+        className="relative min-h-11 rounded-full bg-slate-100 px-5 py-2 text-sm font-semibold hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700"
       >
         Bildirimler
         {okunmamis > 0 && (
@@ -38,7 +38,7 @@ export default function Bildirimler({ okunmamis, yenile }) {
         )}
       </button>
       {acik && (
-        <div className="acilir-gecis absolute right-0 z-20 mt-2 max-h-96 w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+        <div className="acilir-gecis absolute right-0 z-20 mt-2 max-h-96 w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl bg-white p-3 shadow-xl dark:bg-slate-800">
           {hata && <HataKutusu mesaj={hata} />}
           {liste === null && !hata && <p className="p-2 text-sm text-slate-500">Yükleniyor…</p>}
           {liste?.length === 0 && <p className="p-2 text-sm text-slate-500">Bildirim yok.</p>}

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiHatasi, anahtariOku, anahtariYaz, apiAl, apiGonder } from '../api.js';
 import { PROFILLER, etiket, yenileriBasaEkle } from '../bicim.js';
 import { HataKutusu, Kutu, Yukleniyor } from '../bilesenler/ortak.jsx';
 import Bildirimler from './hesabim/Bildirimler.jsx';
 import Hareketler from './hesabim/Hareketler.jsx';
-import Hesaplarim from './hesabim/Hesaplarim.jsx';
+import { KrediOzeti, VadesizBakiye } from './hesabim/Hesaplarim.jsx';
 import HosGeldin from './hesabim/HosGeldin.jsx';
 import IslemFormlari from './hesabim/IslemFormlari.jsx';
 import Kartlarim from './hesabim/Kartlarim.jsx';
@@ -15,6 +15,23 @@ const SAYFA = 30;
 const YENILEME_ARALIGI_MS = 15_000;
 
 const getir = () => Promise.all([apiAl('/api/ben'), apiAl(`/api/ben/hareketler?adet=${SAYFA}`)]);
+
+// Bakiyenin altındaki hızlı işlemler. İlk üçü aşağıdaki formun ilgili sekmesini açar.
+const HIZLI_ISLEMLER = [
+  { kod: 'havale', ad: 'Para gönder', cizim: 'M6 18 18 6M9 6h9v9' },
+  { kod: 'kart', ad: 'Kartla öde', cizim: 'M3 6h18v12H3zM3 10.5h18' },
+  { kod: 'borc', ad: 'Borç öde', cizim: 'M5 12.5l4.5 4.5L19 7' },
+];
+
+function YuvarlakSimge({ cizim, vurgulu }) {
+  return (
+    <span className={`flex size-15 items-center justify-center rounded-full transition-colors ${vurgulu ? 'bg-teal-700 text-white group-hover:bg-teal-800 dark:bg-teal-600' : 'bg-slate-200 group-hover:bg-slate-300 dark:bg-slate-800 dark:group-hover:bg-slate-700'}`}>
+      <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d={cizim} />
+      </svg>
+    </span>
+  );
+}
 
 // Ziyaretçinin kendi sanal müşterisinin sayfası.
 export default function Hesabim() {
@@ -26,6 +43,8 @@ export default function Hesabim() {
   const [hata, setHata] = useState(null);
   const [not, setNot] = useState(null);
   const [olusturuluyor, setOlusturuluyor] = useState(false);
+  const [sekme, setSekme] = useState('havale');
+  const formlar = useRef(null);
 
   const uygula = useCallback(([yeniBen, ilkSayfa]) => {
     setBen(yeniBen);
@@ -106,24 +125,46 @@ export default function Hesabim() {
   if (!anahtar) return <HosGeldin olustur={olustur} bekliyor={olusturuluyor} hata={hata} not={not} />;
   if (!ben) return hata ? <HataKutusu mesaj={hata} tekrarDene={yenile} /> : <Yukleniyor metin="Hesabın yükleniyor…" />;
 
+  const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
+  const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
+  const islemAc = (kod) => {
+    setSekme(kod);
+    formlar.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  const hizliSinif = 'group flex flex-col items-center gap-2 text-center text-[13px] font-medium sm:text-sm';
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">
+          <h1 className="text-xl font-semibold">
             Merhaba, {ben.ad} {ben.soyad}
           </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
+          <p className="text-sm text-slate-600 dark:text-slate-400">
             {ben.sehir} · {etiket(PROFILLER, ben.profil)} · kurgusal müşteri
           </p>
         </div>
         <Bildirimler okunmamis={ben.okunmamis_bildirim} yenile={yenile} />
       </div>
       {hata && <HataKutusu mesaj={hata} tekrarDene={yenile} />}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="min-w-0 space-y-4 lg:col-span-2">
-          <Hesaplarim hesaplar={ben.hesaplar} />
-          <IslemFormlari ben={ben} yenile={yenile} />
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-12">
+        <div className="min-w-0 space-y-8">
+          <VadesizBakiye hesap={vadesiz} />
+          <div className="grid max-w-md grid-cols-4 gap-2">
+            {HIZLI_ISLEMLER.map((i) => (
+              <button key={i.kod} type="button" onClick={() => islemAc(i.kod)} className={hizliSinif}>
+                <YuvarlakSimge cizim={i.cizim} vurgulu={i.kod === 'havale'} />
+                {i.ad}
+              </button>
+            ))}
+            <Link to="/yatirim" className={hizliSinif}>
+              <YuvarlakSimge cizim="M3 17l6-6 4 4 8-9" />
+              Yatırım yap
+            </Link>
+          </div>
+          <div ref={formlar}>
+            <IslemFormlari ben={ben} yenile={yenile} sekme={sekme} setSekme={setSekme} />
+          </div>
           <Hareketler
             hareketler={hareketler}
             musteriId={ben.id}
@@ -132,8 +173,9 @@ export default function Hesabim() {
             yukleniyor={eskilerYukleniyor}
           />
         </div>
-        <div className="min-w-0 space-y-4">
+        <div className="min-w-0 space-y-5">
           <Kartlarim kartlar={ben.kartlar} yenile={yenile} />
+          {kredi && <KrediOzeti hesap={kredi} />}
           {/* Yatırım hesabının kendi sayfası var. */}
           <Kutu baslik="Yatırım hesabı">
             <p className="text-sm text-slate-600 dark:text-slate-300">Para aktarımı ve alım-satım Yatırım sayfasında.</p>

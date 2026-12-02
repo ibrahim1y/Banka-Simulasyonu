@@ -90,3 +90,12 @@ export const yenileriBasaEkle = (onceki, yeni, enFazla = Infinity) => {
   const eklenecek = yeni.filter((k) => k.id > enBuyuk);
   return eklenecek.length ? [...eklenecek, ...onceki].slice(0, enFazla) : onceki;
 };
+
+// Hareket listesindeki gün başlığı (İstanbul saatine göre): Bugün, Dün veya tarih.
+const gunMetni = (saniye, secenekler) => new Date(saniye * 1000).toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul', ...secenekler });
+export const gunBasligi = (saniye, simdi = Date.now() / 1000) => {
+  const gun = gunMetni(saniye);
+  if (gun === gunMetni(simdi)) return 'Bugün';
+  if (gun === gunMetni(simdi - 86_400)) return 'Dün';
+  return gunMetni(saniye, { day: 'numeric', month: 'long', year: 'numeric' });
+};

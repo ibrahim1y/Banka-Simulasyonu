@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { apiGonder } from '../../api.js';
-import { HataKutusu, ikincilDugme, Kutu } from '../../bilesenler/ortak.jsx';
+import { HataKutusu, Kutu } from '../../bilesenler/ortak.jsx';
 import { kurusuBicimle } from '../../para.js';
 
 const buAy = () => {
@@ -40,15 +40,13 @@ export default function Kartlarim({ kartlar, yenile }) {
           return (
             <div
               key={kart.id}
-              className={`rounded-xl p-4 text-white shadow ${
-                kart.tur === 'KREDI' ? 'bg-gradient-to-br from-slate-700 to-slate-900' : 'bg-gradient-to-br from-teal-600 to-teal-800'
-              } ${kart.durum === 'BLOKE' || suresiDolmus ? 'opacity-60' : ''}`}
+              className={`rounded-3xl p-6 text-white ${kart.tur === 'KREDI' ? 'bg-slate-900 dark:bg-slate-700' : 'bg-teal-700'} ${kart.durum === 'BLOKE' || suresiDolmus ? 'opacity-60' : ''}`}
             >
-              <div className="flex items-center justify-between text-xs uppercase tracking-wide">
+              <div className="flex items-center justify-between text-sm">
                 <span>{kart.tur === 'KREDI' ? 'Kredi kartı' : 'Banka kartı'}</span>
-                <span className="rounded bg-white/20 px-1.5 py-0.5">Kurgusal</span>
+                <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs">Kurgusal</span>
               </div>
-              <p className="mt-4 font-mono text-lg tracking-wider">{kart.numara}</p>
+              <p className="mt-8 font-baslik text-xl tracking-wider sm:text-2xl">{kart.numara}</p>
               <div className="mt-3 flex items-end justify-between text-xs">
                 <div>
                   <p className="opacity-75">Son kullanma</p>
@@ -70,7 +68,7 @@ export default function Kartlarim({ kartlar, yenile }) {
                     type="button"
                     onClick={() => durumDegistir(kart)}
                     disabled={bekleyen === kart.id}
-                    className={`${ikincilDugme} border-white/40 text-white hover:bg-white/10 dark:border-white/40 dark:hover:bg-white/10`}
+                    className="min-h-11 rounded-full bg-white px-5 text-sm font-semibold text-slate-900 hover:bg-slate-100 disabled:opacity-50"
                   >
                     {kart.durum === 'AKTIF' ? 'Kartı kapat' : 'Kartı aç'}
                   </button>

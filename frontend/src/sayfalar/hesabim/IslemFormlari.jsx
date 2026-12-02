@@ -15,7 +15,7 @@ const BASKA_HESAP = '__baska__';
 function Alan({ etiket, children }) {
   return (
     <label className="block space-y-1">
-      <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{etiket}</span>
+      <span className="text-sm text-slate-600 dark:text-slate-300">{etiket}</span>
       {children}
     </label>
   );
@@ -236,11 +236,11 @@ function BorcOde({ ben, yenile }) {
 }
 
 // Müşterinin yapabileceği işlemler. Her işlem bankanın kurallarından geçer; sonucu formun altında gösterilir.
-export default function IslemFormlari({ ben, yenile }) {
-  const [sekme, setSekme] = useState('havale');
+// Seçili sekmeyi sayfa tutar; üstteki hızlı işlem düğmeleri de onu değiştirir.
+export default function IslemFormlari({ ben, yenile, sekme, setSekme }) {
   return (
     <Kutu baslik="İşlem yap">
-      <div role="tablist" className="mb-4 flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+      <div role="tablist" className="mb-5 flex flex-wrap gap-1 rounded-3xl bg-slate-100 p-1 dark:bg-slate-800">
         {SEKMELER.map((s) => (
           <button
             key={s.kod}
@@ -248,8 +248,8 @@ export default function IslemFormlari({ ben, yenile }) {
             role="tab"
             aria-selected={sekme === s.kod}
             onClick={() => setSekme(s.kod)}
-            className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              sekme === s.kod ? 'bg-white shadow-sm dark:bg-slate-950' : 'text-slate-600 dark:text-slate-300'
+            className={`min-h-11 flex-1 rounded-full px-3 py-1.5 text-sm transition-colors ${
+              sekme === s.kod ? 'bg-white font-semibold dark:bg-slate-950' : 'font-medium text-slate-700 dark:text-slate-300'
             }`}
           >
             {s.ad}

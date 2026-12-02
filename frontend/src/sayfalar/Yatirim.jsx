@@ -35,7 +35,7 @@ function PlatformCercevesi({ hesap, durumBildir }) {
       title="Yatırım platformu"
       allow="fullscreen"
       sandbox="allow-scripts allow-same-origin allow-forms"
-      className="h-[85vh] min-h-[640px] w-full rounded-xl border border-slate-200 bg-black dark:border-slate-800"
+      className="h-[88vh] min-h-[640px] w-full rounded-3xl bg-slate-50 dark:bg-slate-950"
     />
   );
 }
@@ -106,7 +106,7 @@ export default function Yatirim() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-2xl font-bold">Yatırım</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Yatırım</h1>
         {vadesiz && (
           <p className="text-sm text-slate-500 dark:text-slate-400">
             Vadesiz hesap: <span className="font-semibold tabular-nums">{kurusuBicimle(vadesiz.bakiye_kurus)}</span>

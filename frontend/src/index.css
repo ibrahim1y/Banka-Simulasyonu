@@ -6,15 +6,15 @@
   --font-sans: 'Inter Variable', Arial, sans-serif;
   --font-baslik: 'Space Grotesk Variable', 'Inter Variable', Arial, sans-serif;
   --color-slate-50: #f3f6f4;
-  --color-slate-100: #e7eeea;
+  --color-slate-100: #e3eae6;
   --color-slate-200: #dbe4df;
   --color-slate-300: #b9c8c0;
   --color-slate-400: #8fa098;
   --color-slate-500: #5a6a63;
   --color-slate-600: #4a5a53;
-  --color-slate-700: #35443d;
+  --color-slate-700: #3d4d46;
   --color-slate-800: #22302a;
-  --color-slate-900: #17221d;
+  --color-slate-900: #14211c;
   --color-slate-950: #0e1613;
   --color-teal-100: #dcebe4;
   --color-teal-200: #b9d8ca;
@@ -25,9 +25,15 @@
   --color-teal-900: #0b352b;
 }
 
-/* Tema sistem ayarını izler. Tailwind'in dark: sınıfları prefers-color-scheme ile çalışır, varsayılan açık temadır. */
+/* Varsayılan açık temadır; koyu temayı kullanıcı seçer (bkz. tema.js). */
+@custom-variant dark (&:where([data-tema="koyu"], [data-tema="koyu"] *));
+
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+}
+
+:root[data-tema="koyu"] {
+  color-scheme: dark;
 }
 
 body {

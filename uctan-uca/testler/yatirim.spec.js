@@ -12,6 +12,7 @@ const sayfa = (banka) => `<!doctype html><meta charset="utf-8"><h1>Sahte platfor
   addEventListener('message', async (o) => {
     if (o.origin !== BANKA || o.source !== parent) return;
     const { tur, kimlik, veri } = o.data;
+    if (tur === 'TEMA') { document.title = veri.tema; return; }
     if (tur === 'HESAP_AC') { anahtar = veri.yatirimAnahtari; document.getElementById('ad').textContent = veri.ad; }
     const y = await (await fetch('/api/istek', { method: 'POST', body: JSON.stringify({ tur, veri, anahtar }) })).json();
     if (!y.sessiz) gonder({ tur: 'YANIT', kimlik, ...y });
@@ -109,6 +110,21 @@ test('her müşteri kendi yatırım hesabını açar ve banka anahtarı platform
   expect(platform.anahtarlar.size).toBe(2);
   await digerBaglam.close();
   expect(context.pages()).toHaveLength(1);
+});
+
+// Tema düğmesi bankayı ve çerçevedeki platformu birlikte değiştirir, seçim hatırlanır.
+test('koyu tema seçilir, platforma bildirilir ve hatırlanır', async ({ page }) => {
+  const platformTemasi = () => page.frames().find((f) => f.url().startsWith(PLATFORM)).title();
+  await expect.poll(platformTemasi).toBe('acik');
+  await page.getByRole('button', { name: 'Koyu temaya geç' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-tema', 'koyu');
+  await expect.poll(platformTemasi).toBe('koyu');
+  await page.reload();
+  await bagli(page);
+  await expect(page.locator('html')).toHaveAttribute('data-tema', 'koyu');
+  await expect.poll(platformTemasi).toBe('koyu');
+  await page.getByRole('button', { name: 'Açık temaya geç' }).click();
+  await expect.poll(platformTemasi).toBe('acik');
 });
 
 test('bankanın limiti aşılırsa platforma hiçbir şey gitmez', async ({ page }) => {

@@ -117,6 +117,20 @@ describe('platformBaglantisi', () => {
     await baglanti.ac();
   });
 
+  // Tema.
+  it('tema platform hazır olunca ve her değişince yalnızca platformun adresine bildirilir', async () => {
+    baglanti.temaBildir('koyu');
+    expect(pencere.postMessage).not.toHaveBeenCalled();
+    hazirYay();
+    expect(pencere.postMessage.mock.calls[0]).toEqual([expect.objectContaining({ tur: 'TEMA', veri: { tema: 'koyu' } }), KOKEN]);
+    baglanti.temaBildir('acik');
+    expect(pencere.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ tur: 'TEMA', veri: { tema: 'acik' } }), KOKEN);
+    kes();
+    const adet = pencere.postMessage.mock.calls.length;
+    baglanti.temaBildir('koyu');
+    expect(pencere.postMessage).toHaveBeenCalledTimes(adet);
+  });
+
   it('başka pencereden veya adresten gelen hazır mesajı yok sayılır', async () => {
     hazirYay({ source: {} });
     hazirYay({ origin: 'https://kotu.test' });

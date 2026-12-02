@@ -5,6 +5,7 @@ import { ApiHatasi, anahtariOku, apiAl, apiGonder } from '../api.js';
 import { birincilDugme, HataKutusu, Kutu, Yukleniyor } from '../bilesenler/ortak.jsx';
 import { bagliMi, platformBaglantisi, platformKokeni, yatirimAnahtari } from '../disHesap.js';
 import { kurusuBicimle } from '../para.js';
+import { useTema } from '../tema.js';
 import YatirimHesabi from './hesabim/YatirimHesabi.jsx';
 
 const baglanti = platformBaglantisi();
@@ -61,6 +62,9 @@ export default function Yatirim() {
       ),
     [],
   );
+  // Platform bankayla aynı temada görünür.
+  const tema = useTema();
+  useEffect(() => baglanti.temaBildir(tema), [tema]);
   const durumBildir = useCallback((ad, neden) => setDurum({ ad, neden }), []);
 
   useEffect(() => {

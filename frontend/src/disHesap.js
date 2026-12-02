@@ -13,6 +13,8 @@ export const PLATFORM_KAYNAGI = 'yatirim-platformu';
 export const MESAJ_TURLERI = Object.freeze({
   // Platforma hangi yatırım hesabının açılacağını bildirir.
   HESAP_AC: 'HESAP_AC',
+  // Bankanın seçili teması; platform aynı temada görünür. Yanıt beklenmez.
+  TEMA: 'TEMA',
   BAKIYE_SOR: 'BAKIYE_SOR',
   PARA_GONDER: 'PARA_GONDER', // bankadan yatırım hesabına
   PARA_CEK: 'PARA_CEK', // yatırım hesabından bankaya
@@ -25,7 +27,7 @@ export const MESAJ_TURLERI = Object.freeze({
 export const PLATFORM_DURUMLARI = Object.freeze({ ISLENDI: 'ISLENDI', ISLENMEDI: 'ISLENMEDI', BEKLIYOR: 'BEKLIYOR' });
 
 const PARA_MESAJLARI = [MESAJ_TURLERI.PARA_GONDER, MESAJ_TURLERI.PARA_CEK];
-const ISTEKLER = [...PARA_MESAJLARI, MESAJ_TURLERI.BAKIYE_SOR, MESAJ_TURLERI.AKTARIM_SOR, MESAJ_TURLERI.HESAP_AC];
+const ISTEKLER = [...PARA_MESAJLARI, MESAJ_TURLERI.BAKIYE_SOR, MESAJ_TURLERI.AKTARIM_SOR, MESAJ_TURLERI.HESAP_AC, MESAJ_TURLERI.TEMA];
 
 // Adres yalnızca http(s) olabilir; geçersiz bir değer bağlantıyı açmaz.
 export const platformKokeni = (adres = import.meta.env?.VITE_YATIRIM_PLATFORMU_ADRESI) => {
@@ -45,7 +47,7 @@ export const istekMesaji = (tur, kimlik, veri = {}) => {
   if (PARA_MESAJLARI.includes(tur) && !(Number.isSafeInteger(veri.tutarKurus) && veri.tutarKurus > 0)) {
     throw new Error('Tutar sıfırdan büyük bir tam sayı (kuruş) olmalı');
   }
-  const aktarimsiz = [MESAJ_TURLERI.BAKIYE_SOR, MESAJ_TURLERI.HESAP_AC].includes(tur);
+  const aktarimsiz = [MESAJ_TURLERI.BAKIYE_SOR, MESAJ_TURLERI.HESAP_AC, MESAJ_TURLERI.TEMA].includes(tur);
   if (!aktarimsiz && !veri.aktarimKimligi) throw new Error('Aktarım kimliği gerekli');
   return { kaynak: BANKA_KAYNAGI, surum: PROTOKOL_SURUMU, tur, kimlik, veri };
 };
@@ -90,6 +92,13 @@ const DENETIM_MS = 500;
 export const platformBaglantisi = (koken = platformKokeni(), ortam = globalThis) => {
   let cerceve = null;
   let acik = false;
+  // Platform hazır olmadan mesaj gönderilmez; seçili tema hatırlanır ve hazır olunca bildirilir.
+  let hazir = false;
+  let tema = null;
+
+  const temaGonder = () => {
+    if (hazir && cerceve && tema) cerceve.contentWindow.postMessage(istekMesaji(MESAJ_TURLERI.TEMA, ortam.crypto.randomUUID(), { tema }), koken);
+  };
 
   const sor = (tur, veri, sureMs) =>
     new Promise((coz, reddet) => {
@@ -119,6 +128,7 @@ export const platformBaglantisi = (koken = platformKokeni(), ortam = globalThis)
     bagla: (eleman, hesap, durumBildir) => {
       cerceve = eleman;
       acik = false;
+      hazir = false;
       let sonAcilis = 0;
       const hesabiAc = async () => {
         sonAcilis += 1;
@@ -139,6 +149,8 @@ export const platformBaglantisi = (koken = platformKokeni(), ortam = globalThis)
       const dinle = (olay) => {
         if (olay.source !== eleman.contentWindow || !hazirMesajiMi(olay, koken)) return;
         ortam.clearTimeout(sure);
+        hazir = true;
+        temaGonder();
         hesabiAc();
       };
       const sure = ortam.setTimeout(() => durumBildir('HATA', 'Yatırım platformu açılmadı.'), HAZIR_SURESI_MS);
@@ -151,8 +163,13 @@ export const platformBaglantisi = (koken = platformKokeni(), ortam = globalThis)
         if (cerceve === eleman) {
           cerceve = null;
           acik = false;
+          hazir = false;
         }
       };
+    },
+    temaBildir: (yeni) => {
+      tema = yeni;
+      temaGonder();
     },
     // Hesap açık değilse hata verir; aktarım başlamadan önce denetlenir.
     ac: async () => {

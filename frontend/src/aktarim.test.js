@@ -44,6 +44,7 @@ const sahteBanka = () => {
 
 const sahtePlatform = () => {
   const islenen = new Set();
+  const kapatilan = new Set();
   return {
     nakit: 400,
     islenen,
@@ -51,8 +52,10 @@ const sahtePlatform = () => {
       olaylar.push('ac');
       if (kopma === 'ac') throw new BaglantiHatasi('açılamadı');
     },
-    istek: async (tur, { aktarimKimligi: k, tutarKurus: t } = {}) => {
+    istek: async (tur, { aktarimKimligi: k, tutarKurus: t, kapat } = {}) => {
       if (kopma === 'iletilemedi') throw new BaglantiHatasi('kapatıldı');
+      if (kapat && !islenen.has(k)) kapatilan.add(k);
+      if (tur !== 'AKTARIM_SOR' && kapatilan.has(k)) return { basarili: false, veri: { durum: 'ISLENMEDI' }, hata: 'Aktarım iptal edilmiş.' };
       if (tur === 'PARA_GONDER' && !islenen.has(k)) {
         islenen.add(k);
         platform.nakit += t;
@@ -134,6 +137,17 @@ describe('gönderim', () => {
     expect([banka.bakiye, platform.nakit]).toEqual([600, 400]);
   });
 
+  // Geri alınan gönderimin geciken mesajı sonradan ulaşırsa işlenmez.
+  it('geri al: geciken gönderim sonradan ulaşsa da para iki yerde birden olmaz', async () => {
+    kopma = 'iletilemedi';
+    await hizmet.gonder(100);
+    kopma = null;
+    const { kimlik } = bekleyen();
+    await hizmet.geriAl(bekleyen());
+    await platform.istek('PARA_GONDER', { aktarimKimligi: kimlik, tutarKurus: 100 });
+    expect([banka.bakiye, platform.nakit]).toEqual([600, 400]);
+  });
+
   it('geri al: platform işlediyse iade edilmez, tamamlanır', async () => {
     kopma = 'yanit';
     await hizmet.gonder(100);
@@ -179,6 +193,17 @@ describe('çekim', () => {
     kopma = null;
     expect((await hizmet.surdur(bekleyen())).tur).toBe('VAZGECILDI');
     paraKorundu();
+  });
+
+  // İptal edilen çekimin geciken onayı parayı kaybettirmez.
+  it('iptal edilen çekimin geciken mesajı platformdan para düşmez', async () => {
+    kopma = 'iletilemedi';
+    await hizmet.cek(100);
+    kopma = null;
+    const { kimlik } = bekleyen();
+    await hizmet.surdur(bekleyen());
+    await platform.istek('PARA_CEK', { aktarimKimligi: kimlik, tutarKurus: 100 });
+    expect([banka.bakiye, platform.nakit]).toEqual([600, 400]);
   });
 
   it('platform onay beklediğini söylerse hiçbir şey kapatılmaz', async () => {

@@ -49,7 +49,8 @@ export const aktarimHizmeti = ({ api, baglanti, kimlikUret = () => crypto.random
     // Yarım kalan aktarım: platforma sorulur. Hiç işlenmemiş gönderim yeniden iletilir, hiç işlenmemiş çekim iptal edilir.
     surdur: async ({ kimlik, yon, tutar_kurus: tutarKurus }) => {
       await baglanti.ac();
-      const yanit = await baglanti.istek(MESAJ_TURLERI.AKTARIM_SOR, { aktarimKimligi: kimlik });
+      // Çekim işlenmediyse iptal edilecektir; platform da kapatır ki geciken mesajla sonradan işlemesin.
+      const yanit = await baglanti.istek(MESAJ_TURLERI.AKTARIM_SOR, { aktarimKimligi: kimlik, kapat: yon === 'CEK' });
       if (yon === 'GONDER' && yanit.veri?.durum === ISLENMEDI) {
         return platformaIlet(MESAJ_TURLERI.PARA_GONDER, kimlik, tutarKurus);
       }
@@ -59,7 +60,8 @@ export const aktarimHizmeti = ({ api, baglanti, kimlikUret = () => crypto.random
     // Kullanıcı bekleyen gönderimi geri almak isterse; platform işlediyse geri alınmaz, tamamlanır.
     geriAl: async ({ kimlik }) => {
       await baglanti.ac();
-      return kapat(kimlik, await baglanti.istek(MESAJ_TURLERI.AKTARIM_SOR, { aktarimKimligi: kimlik }));
+      // İade edilecek gönderim platformda da kapatılır; yoksa geciken mesajla para iki yerde birden olurdu.
+      return kapat(kimlik, await baglanti.istek(MESAJ_TURLERI.AKTARIM_SOR, { aktarimKimligi: kimlik, kapat: true }));
     },
 
     bakiyeSor: async () => {

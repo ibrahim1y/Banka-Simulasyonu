@@ -14,7 +14,7 @@ const sayfa = (banka) => `<!doctype html><meta charset="utf-8"><title>Sahte plat
     const { tur, kimlik, veri } = o.data, d = oku();
     const yanit = (basarili, veri, hata) => { if (!d.sessiz) gonder({ tur: 'YANIT', kimlik, basarili, veri, hata }); };
     const k = veri.aktarimKimligi, var_ = d.islenen.includes(k);
-    if (tur === 'BAKIYE_SOR') return yanit(true, { nakitKurus: d.nakit, cekilebilirKurus: d.nakit });
+    if (tur === 'BAKIYE_SOR') return yanit(true, { nakitKurus: d.nakit, cekilebilirKurus: d.nakit, portfoyDegeriKurus: 123400 });
     if (tur === 'AKTARIM_SOR') return yanit(true, { durum: var_ ? 'ISLENDI' : 'ISLENMEDI' });
     if (tur === 'PARA_CEK' && !var_ && (d.reddet || d.nakit < veri.tutarKurus)) return yanit(false, { durum: 'ISLENMEDI' }, 'Çekim onaylanmadı.');
     if (!var_) { d.islenen.push(k); d.nakit += tur === 'PARA_CEK' ? -veri.tutarKurus : veri.tutarKurus; yaz(d); }
@@ -48,6 +48,8 @@ test('gönderim ve çekim iki tarafta da işlenir', async ({ page, context }) =>
   await expect(page.getByText('₺20.000,00').first()).toBeVisible();
   await kart.getByRole('button', { name: 'Bakiyeyi göster' }).click();
   await expect(kart).toContainText('₺5.000,00');
+  // özet, nakit ve hisselerin toplamını gösterir
+  await expect(kart).toContainText('₺6.234,00');
 
   await aktar(page, '1.500', 'Bankaya çek');
   await expect(kart.getByRole('status')).toHaveText('Aktarım tamamlandı.');

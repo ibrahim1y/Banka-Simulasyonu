@@ -13,3 +13,6 @@ services:
       # Render panelinden girilir. Boş bırakılırsa ziyaretçi işlemleri sunucu her yeniden açıldığında sıfırlanır.
       - key: DATABASE_URL
         sync: false
+      # Yatırım hesabı aktarımlarının yapıldığı platform. Derlemeye arayüz ayarı olarak verilir.
+      - key: VITE_YATIRIM_PLATFORMU_ADRESI
+        value: https://bist-terminal-pif6.onrender.com

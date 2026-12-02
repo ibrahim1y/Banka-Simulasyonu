@@ -116,6 +116,15 @@ export default function YatirimHesabi({ yenile }) {
           )}
           {bakiye && (
             <dl className="grid grid-cols-2 gap-1 text-sm">
+              {/* Platform hisselerin değerini bildiriyorsa toplam da gösterilir. */}
+              {Number.isSafeInteger(bakiye.portfoyDegeriKurus) && (
+                <>
+                  <dt className="text-slate-500 dark:text-slate-400">Toplam</dt>
+                  <dd className="text-right font-semibold tabular-nums">{kurusuBicimle(bakiye.nakitKurus + bakiye.portfoyDegeriKurus)}</dd>
+                  <dt className="text-slate-500 dark:text-slate-400">Hisseler (son fiyat)</dt>
+                  <dd className="text-right tabular-nums">{kurusuBicimle(bakiye.portfoyDegeriKurus)}</dd>
+                </>
+              )}
               <dt className="text-slate-500 dark:text-slate-400">Nakit</dt>
               <dd className="text-right tabular-nums">{kurusuBicimle(bakiye.nakitKurus)}</dd>
               <dt className="text-slate-500 dark:text-slate-400">Çekilebilir (T+2)</dt>

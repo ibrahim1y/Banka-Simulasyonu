@@ -1,7 +1,7 @@
-// Banka ile ayrı çalışan bir yatırım platformu arasındaki konuşmanın kuralları ve pencere bağlantısı.
+// Banka ile ayrı çalışan bir yatırım platformu arasındaki konuşmanın kuralları ve çerçeve bağlantısı.
 //
-// Yatırım platformu bu sitenin parçası değildir; kendi adresinde çalışan bağımsız bir uygulamadır. Banka onu yeni bir pencerede
-// açar, iki pencere postMessage ile konuşur. İki taraf da yalnızca diğerinin adresinden gelen mesajı kabul eder.
+// Yatırım platformu bu sitenin parçası değildir; kendi adresinde çalışan bağımsız bir uygulamadır. Banka onu Yatırım
+// sayfasında bir çerçeve içinde gösterir, iki taraf postMessage ile konuşur ve yalnızca diğerinin adresinden gelen mesajı kabul eder.
 //
 // Platformun adresi derleme sırasında VITE_YATIRIM_PLATFORMU_ADRESI ile verilir. Verilmezse bağlantı "bağlı değil"
 // durumunda kalır. Bankadaki bakiyeyi değiştiren her aktarım bankanın işlem motorundan geçer.
@@ -11,11 +11,13 @@ export const BANKA_KAYNAGI = 'banka-simulasyonu';
 export const PLATFORM_KAYNAGI = 'yatirim-platformu';
 
 export const MESAJ_TURLERI = Object.freeze({
+  // Platforma hangi yatırım hesabının açılacağını bildirir.
+  HESAP_AC: 'HESAP_AC',
   BAKIYE_SOR: 'BAKIYE_SOR',
   PARA_GONDER: 'PARA_GONDER', // bankadan yatırım hesabına
   PARA_CEK: 'PARA_CEK', // yatırım hesabından bankaya
   AKTARIM_SOR: 'AKTARIM_SOR', // "bu aktarımı işledin mi?"
-  HAZIR: 'HAZIR', // platform penceresi açıldı ve mesaj bekliyor
+  HAZIR: 'HAZIR', // platform açıldı ve mesaj bekliyor
   YANIT: 'YANIT',
 });
 
@@ -23,7 +25,7 @@ export const MESAJ_TURLERI = Object.freeze({
 export const PLATFORM_DURUMLARI = Object.freeze({ ISLENDI: 'ISLENDI', ISLENMEDI: 'ISLENMEDI', BEKLIYOR: 'BEKLIYOR' });
 
 const PARA_MESAJLARI = [MESAJ_TURLERI.PARA_GONDER, MESAJ_TURLERI.PARA_CEK];
-const ISTEKLER = [...PARA_MESAJLARI, MESAJ_TURLERI.BAKIYE_SOR, MESAJ_TURLERI.AKTARIM_SOR];
+const ISTEKLER = [...PARA_MESAJLARI, MESAJ_TURLERI.BAKIYE_SOR, MESAJ_TURLERI.AKTARIM_SOR, MESAJ_TURLERI.HESAP_AC];
 
 // Adres yalnızca http(s) olabilir; geçersiz bir değer bağlantıyı açmaz.
 export const platformKokeni = (adres = import.meta.env?.VITE_YATIRIM_PLATFORMU_ADRESI) => {
@@ -43,7 +45,8 @@ export const istekMesaji = (tur, kimlik, veri = {}) => {
   if (PARA_MESAJLARI.includes(tur) && !(Number.isSafeInteger(veri.tutarKurus) && veri.tutarKurus > 0)) {
     throw new Error('Tutar sıfırdan büyük bir tam sayı (kuruş) olmalı');
   }
-  if (tur !== MESAJ_TURLERI.BAKIYE_SOR && !veri.aktarimKimligi) throw new Error('Aktarım kimliği gerekli');
+  const aktarimsiz = [MESAJ_TURLERI.BAKIYE_SOR, MESAJ_TURLERI.HESAP_AC].includes(tur);
+  if (!aktarimsiz && !veri.aktarimKimligi) throw new Error('Aktarım kimliği gerekli');
   return { kaynak: BANKA_KAYNAGI, surum: PROTOKOL_SURUMU, tur, kimlik, veri };
 };
 
@@ -68,20 +71,31 @@ export const hazirMesajiMi = (olay, beklenenKoken) => platformdanMi(olay, beklen
 // bu yüzden hiçbir para hareketi yapılmaz, aktarım bekler ve sonra sürdürülür.
 export class BaglantiHatasi extends Error {}
 
-// Platformun sunucusu uykudaysa penceresinin açılması bir dakikayı bulabilir.
+// Platforma verilen yatırım anahtarı, müşterinin banka anahtarından tek yönlü türetilir. Platform bu anahtardan
+// banka anahtarını bulamaz; aynı müşteri her zaman aynı yatırım hesabını açar.
+export const yatirimAnahtari = async (bankaAnahtari, kripto = globalThis.crypto) => {
+  const ozet = await kripto.subtle.digest('SHA-256', new TextEncoder().encode(`yatirim-hesabi:${bankaAnahtari}`));
+  return [...new Uint8Array(ozet)].map((b) => b.toString(16).padStart(2, '0')).join('');
+};
+
+// Platformun sunucusu uykudaysa açılması bir dakikayı bulabilir.
 const HAZIR_SURESI_MS = 120_000;
-const YANIT_SURESI_MS = 20_000;
-// Çekimi kullanıcı platform penceresinde onaylar; düşünmesi için süre tanınır.
+const HESAP_SURESI_MS = 45_000;
+const YANIT_SURESI_MS = 30_000;
+// Çekimi kullanıcı platformda onaylar; düşünmesi için süre tanınır.
 const ONAY_SURESI_MS = 180_000;
-const PENCERE_DENETIM_MS = 500;
+const DENETIM_MS = 500;
 
+// Platformun çerçevesiyle konuşan bağlantı. Çerçeve sayfadan kalkarsa süren istekler BaglantiHatasi ile biter.
 export const platformBaglantisi = (koken = platformKokeni(), ortam = globalThis) => {
-  let pencere = null;
-  let hazir = false;
+  let cerceve = null;
+  let acik = false;
 
-  // Kullanıcının pencereyi kapattığı veya yanıtın gelmediği durumda beklemeyi bırakır.
-  const bekle = (uygunMu, sureMs, gonder) =>
+  const sor = (tur, veri, sureMs) =>
     new Promise((coz, reddet) => {
+      const eleman = cerceve;
+      const kimlik = ortam.crypto.randomUUID();
+      const mesaj = istekMesaji(tur, kimlik, veri);
       const bitir = (islev, deger) => {
         ortam.removeEventListener('message', dinle);
         ortam.clearTimeout(sure);
@@ -89,38 +103,64 @@ export const platformBaglantisi = (koken = platformKokeni(), ortam = globalThis)
         islev(deger);
       };
       const dinle = (olay) => {
-        if (olay.source === pencere && uygunMu(olay)) bitir(coz, olay.data);
+        if (olay.source === eleman.contentWindow && yanitGecerliMi(olay, koken, kimlik)) bitir(coz, olay.data);
       };
       const sure = ortam.setTimeout(() => bitir(reddet, new BaglantiHatasi('Yatırım platformu yanıt vermedi.')), sureMs);
       const denetim = ortam.setInterval(() => {
-        if (pencere?.closed) {
-          hazir = false;
-          bitir(reddet, new BaglantiHatasi('Yatırım platformu penceresi kapatıldı.'));
-        }
-      }, PENCERE_DENETIM_MS);
+        if (cerceve !== eleman) bitir(reddet, new BaglantiHatasi('Yatırım sayfası kapatıldı.'));
+      }, DENETIM_MS);
       ortam.addEventListener('message', dinle);
-      gonder?.();
+      eleman.contentWindow.postMessage(mesaj, koken);
     });
 
   return {
-    // Tarayıcı yeni pencereye ancak tıklamanın hemen ardından izin verir; bu yüzden başka hiçbir şey beklenmeden çağrılmalı.
+    // Çerçeveyi bağlar ve bağlantıyı kesen fonksiyonu döner. durumBildir(durum, hata): BEKLENIYOR, ACILIYOR, ACIK, HATA.
+    // Çerçeve yeniden yüklenirse platform yeniden HAZIR der ve hesap yeniden açılır.
+    bagla: (eleman, hesap, durumBildir) => {
+      cerceve = eleman;
+      acik = false;
+      let sonAcilis = 0;
+      const hesabiAc = async () => {
+        sonAcilis += 1;
+        const buAcilis = sonAcilis;
+        const bildir = (...durum) => buAcilis === sonAcilis && cerceve === eleman && durumBildir(...durum);
+        acik = false;
+        bildir('ACILIYOR');
+        try {
+          const yanit = await sor(MESAJ_TURLERI.HESAP_AC, hesap, HESAP_SURESI_MS);
+          if (!yanit.basarili) throw new BaglantiHatasi(yanit.hata ?? 'Yatırım hesabı açılamadı.');
+          if (buAcilis !== sonAcilis || cerceve !== eleman) return;
+          acik = true;
+          bildir('ACIK');
+        } catch (e) {
+          bildir('HATA', e.message);
+        }
+      };
+      const dinle = (olay) => {
+        if (olay.source !== eleman.contentWindow || !hazirMesajiMi(olay, koken)) return;
+        ortam.clearTimeout(sure);
+        hesabiAc();
+      };
+      const sure = ortam.setTimeout(() => durumBildir('HATA', 'Yatırım platformu açılmadı.'), HAZIR_SURESI_MS);
+      ortam.addEventListener('message', dinle);
+      durumBildir('BEKLENIYOR');
+      return () => {
+        ortam.removeEventListener('message', dinle);
+        ortam.clearTimeout(sure);
+        sonAcilis += 1;
+        if (cerceve === eleman) {
+          cerceve = null;
+          acik = false;
+        }
+      };
+    },
+    // Hesap açık değilse hata verir; aktarım başlamadan önce denetlenir.
     ac: async () => {
-      if (pencere && !pencere.closed && hazir) {
-        pencere.focus?.();
-        return;
-      }
-      hazir = false;
-      pencere = ortam.open(`${koken}/?banka=1`, 'yatirim-platformu');
-      if (!pencere) throw new BaglantiHatasi('Tarayıcı pencereyi engelledi. Bu site için açılır pencerelere izin verin.');
-      await bekle((olay) => hazirMesajiMi(olay, koken), HAZIR_SURESI_MS);
-      hazir = true;
+      if (!acik) throw new BaglantiHatasi('Yatırım hesabı henüz açılmadı.');
     },
     istek: async (tur, veri = {}) => {
-      if (!pencere || pencere.closed || !hazir) throw new BaglantiHatasi('Yatırım platformu penceresi açık değil.');
-      const kimlik = ortam.crypto.randomUUID();
-      const mesaj = istekMesaji(tur, kimlik, veri);
-      const sureMs = tur === MESAJ_TURLERI.PARA_CEK ? ONAY_SURESI_MS : YANIT_SURESI_MS;
-      return bekle((olay) => yanitGecerliMi(olay, koken, kimlik), sureMs, () => pencere.postMessage(mesaj, koken));
+      if (!acik) throw new BaglantiHatasi('Yatırım hesabı henüz açılmadı.');
+      return sor(tur, veri, tur === MESAJ_TURLERI.PARA_CEK ? ONAY_SURESI_MS : YANIT_SURESI_MS);
     },
   };
 };

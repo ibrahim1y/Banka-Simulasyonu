@@ -4,6 +4,7 @@
 #
 # Sırasıyla: arayüzü derler, bankanın geçmişi yoksa üretir, uygulama simgesini çizer ve PyInstaller ile
 # masaustu/dist/BankaSimulasyonu/BankaSimulasyonu.exe dosyasını oluşturur. Klasör tek parça halinde taşınabilir.
+import os
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,8 @@ BACKEND = KOK / "backend"
 FRONTEND = KOK / "frontend"
 CALISMA = MASAUSTU / "build"
 CIKTI = MASAUSTU / "dist"
+# Yatırım sayfasında gösterilen platformun adresi. Platform, masaüstü uygulamasının adresine izin vermiş olmalıdır.
+YATIRIM_PLATFORMU = "https://bist-terminal-pif6.onrender.com"
 AD = "BankaSimulasyonu"
 
 
@@ -42,6 +45,7 @@ def simge_ciz(yol: Path) -> None:
 
 
 def main() -> None:
+    os.environ.setdefault("VITE_YATIRIM_PLATFORMU_ADRESI", YATIRIM_PLATFORMU)
     calistir(["npm", "run", "build"], FRONTEND)
     if not (BACKEND / "banka.sqlite").exists():
         calistir([sys.executable, "uretici.py"], BACKEND)

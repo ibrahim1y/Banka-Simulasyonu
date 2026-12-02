@@ -1,35 +1,60 @@
-// Yatırım platformuyla aktarım, gerçek iki pencere arasında. Platformun yerine, aynı protokolü konuşan küçük bir
+// Yatırım sayfası ve çerçevedeki platformla aktarım. Platformun yerine, aynı protokolü konuşan küçük bir
 // sahte sayfa kullanılır. Arayüz VITE_YATIRIM_PLATFORMU_ADRESI=http://yatirim.test ile derlenmiş olmalıdır.
 import { expect, hazirOlmasiniBekle, kutu, musteriOlustur, test } from './yardimcilar.js';
 
 const PLATFORM = 'http://yatirim.test';
 
-const sayfa = (banka) => `<!doctype html><meta charset="utf-8"><title>Sahte platform</title><h1>Sahte platform</h1><script>
+// Sahte platform hesapları sunucuda saklıyormuş gibi davranır: kayıtlar testteki nesnede, yatırım anahtarına göre tutulur.
+const sayfa = (banka) => `<!doctype html><meta charset="utf-8"><h1>Sahte platform</h1><p id="ad"></p><script>
   const BANKA = ${JSON.stringify(banka)};
-  const oku = () => JSON.parse(localStorage.getItem('durum') || '{"nakit":0,"islenen":[],"sessiz":false,"reddet":false}');
-  const yaz = (d) => localStorage.setItem('durum', JSON.stringify(d));
-  const gonder = (m) => window.opener.postMessage({ kaynak: 'yatirim-platformu', surum: 1, ...m }, BANKA);
-  addEventListener('message', (o) => {
-    if (o.origin !== BANKA || o.source !== window.opener) return;
-    const { tur, kimlik, veri } = o.data, d = oku();
-    const yanit = (basarili, veri, hata) => { if (!d.sessiz) gonder({ tur: 'YANIT', kimlik, basarili, veri, hata }); };
-    const k = veri.aktarimKimligi, var_ = d.islenen.includes(k);
-    if (tur === 'BAKIYE_SOR') return yanit(true, { nakitKurus: d.nakit, cekilebilirKurus: d.nakit, portfoyDegeriKurus: 123400 });
-    if (tur === 'AKTARIM_SOR') return yanit(true, { durum: var_ ? 'ISLENDI' : 'ISLENMEDI' });
-    if (tur === 'PARA_CEK' && !var_ && (d.reddet || d.nakit < veri.tutarKurus)) return yanit(false, { durum: 'ISLENMEDI' }, 'Çekim onaylanmadı.');
-    if (!var_) { d.islenen.push(k); d.nakit += tur === 'PARA_CEK' ? -veri.tutarKurus : veri.tutarKurus; yaz(d); }
-    yanit(true, { durum: 'ISLENDI' });
+  let anahtar = null;
+  const gonder = (m) => parent.postMessage({ kaynak: 'yatirim-platformu', surum: 1, ...m }, BANKA);
+  addEventListener('message', async (o) => {
+    if (o.origin !== BANKA || o.source !== parent) return;
+    const { tur, kimlik, veri } = o.data;
+    if (tur === 'HESAP_AC') { anahtar = veri.yatirimAnahtari; document.getElementById('ad').textContent = veri.ad; }
+    const y = await (await fetch('/api/istek', { method: 'POST', body: JSON.stringify({ tur, veri, anahtar }) })).json();
+    if (!y.sessiz) gonder({ tur: 'YANIT', kimlik, ...y });
   });
   gonder({ tur: 'HAZIR' });
 </script>`;
 
+const platformYaniti = (p, { tur, veri, anahtar }) => {
+  p.anahtarlar.add(anahtar);
+  const h = (p.hesaplar[anahtar] ??= { nakit: 0, islenen: [] });
+  if (tur === 'HESAP_AC') return p.kapali ? { basarili: false, hata: 'Kişisel hesaplar şu an kapalı' } : { basarili: true, veri: {} };
+  if (tur === 'BAKIYE_SOR') return { basarili: true, veri: { nakitKurus: h.nakit, cekilebilirKurus: h.nakit, portfoyDegeriKurus: 123400 } };
+  const k = veri.aktarimKimligi;
+  const islendi = h.islenen.includes(k);
+  if (tur === 'AKTARIM_SOR') return { basarili: true, veri: { durum: islendi ? 'ISLENDI' : 'ISLENMEDI' } };
+  if (tur === 'PARA_CEK' && !islendi && h.nakit < veri.tutarKurus) return { basarili: false, veri: { durum: 'ISLENMEDI' }, hata: 'Çekim onaylanmadı.' };
+  if (!islendi && !p.cevapsiz) {
+    h.islenen.push(k);
+    h.nakit += tur === 'PARA_CEK' ? -veri.tutarKurus : veri.tutarKurus;
+  }
+  return p.sessiz || p.cevapsiz ? { sessiz: true } : { basarili: true, veri: { durum: 'ISLENDI' } };
+};
+
+let platform;
+const tekHesap = () => Object.values(platform.hesaplar)[0] ?? { nakit: 0, islenen: [] };
+const yatirimiAc = (page) => page.getByRole('link', { name: 'Yatırım', exact: true }).click();
+const bagli = (page) => expect(kutu(page, 'Yatırım hesabı').getByText('Bağlı', { exact: true })).toBeVisible();
+
 test.beforeEach(async ({ request, context, page, baseURL }) => {
+  platform = { hesaplar: {}, anahtarlar: new Set(), sessiz: false, cevapsiz: false, kapali: false };
   await hazirOlmasiniBekle(request);
-  await context.route(`${PLATFORM}/**`, (yol) => yol.fulfill({ contentType: 'text/html', body: sayfa(baseURL) }));
+  await context.route(`${PLATFORM}/**`, (yol) =>
+    yol.request().url().endsWith('/api/istek')
+      ? yol.fulfill({ json: platformYaniti(platform, yol.request().postDataJSON()) })
+      : yol.fulfill({ contentType: 'text/html', body: sayfa(baseURL) }));
   await musteriOlustur(page);
-  const bagli = await kutu(page, 'Yatırım hesabı').getByText('Bağlı', { exact: true }).isVisible();
-  test.skip(!bagli && !process.env.CI, 'Arayüz platform adresi olmadan derlenmiş');
-  expect(bagli, 'Arayüz VITE_YATIRIM_PLATFORMU_ADRESI ile derlenmeli').toBe(true);
+  await yatirimiAc(page);
+  const kapali = page.getByText('Yatırım platformu bağlı değil.');
+  await expect(kapali.or(page.locator('iframe'))).toBeVisible();
+  const baglantisiz = await kapali.isVisible();
+  test.skip(baglantisiz && !process.env.CI, 'Arayüz platform adresi olmadan derlenmiş');
+  expect(baglantisiz, 'Arayüz VITE_YATIRIM_PLATFORMU_ADRESI ile derlenmeli').toBe(false);
+  await bagli(page);
 });
 
 const aktar = async (page, tutar, dugme) => {
@@ -38,11 +63,8 @@ const aktar = async (page, tutar, dugme) => {
   await kart.getByRole('button', { name: dugme }).click();
   return kart;
 };
-const platformPenceresi = (context) => context.pages().find((s) => s.url().startsWith(PLATFORM));
-const platformAyari = (context, ayar) =>
-  platformPenceresi(context).evaluate((a) => localStorage.setItem('durum', JSON.stringify({ ...oku(), ...a })), ayar);
 
-test('gönderim ve çekim iki tarafta da işlenir', async ({ page, context }) => {
+test('platform çerçevede açılır, gönderim ve çekim iki tarafta da işlenir', async ({ page, context }) => {
   const kart = await aktar(page, '5.000', 'Yatırım hesabına gönder');
   await expect(kart.getByRole('status')).toHaveText('Aktarım tamamlandı.');
   await expect(page.getByText('₺20.000,00').first()).toBeVisible();
@@ -54,13 +76,45 @@ test('gönderim ve çekim iki tarafta da işlenir', async ({ page, context }) =>
   await aktar(page, '1.500', 'Bankaya çek');
   await expect(kart.getByRole('status')).toHaveText('Aktarım tamamlandı.');
   await expect(page.getByText('₺21.500,00').first()).toBeVisible();
-  expect(context.pages().filter((s) => s.url().startsWith(PLATFORM))).toHaveLength(1);
+  // yeni sekme açılmaz
+  expect(context.pages()).toHaveLength(1);
 });
 
-test('bankanın limiti aşılırsa platforma hiçbir şey gitmez', async ({ page, context }) => {
+test('her müşteri kendi yatırım hesabını açar ve banka anahtarı platforma verilmez', async ({ page, browser, baseURL, context }) => {
+  const bankaAnahtari = await page.evaluate(() => localStorage.getItem('banka_ziyaretci_anahtari'));
+  const ilk = [...platform.anahtarlar];
+  expect(ilk).toHaveLength(1);
+  expect(ilk[0]).toMatch(/^[0-9a-f]{64}$/);
+  expect(ilk[0]).not.toBe(bankaAnahtari);
+
+  // aynı müşteri yeniden açınca aynı hesap
+  await page.reload();
+  await bagli(page);
+  expect([...platform.anahtarlar]).toEqual(ilk);
+
+  // başka bir ziyaretçi başka hesap
+  await aktar(page, '1.000', 'Yatırım hesabına gönder');
+  await expect(kutu(page, 'Yatırım hesabı').getByRole('status')).toHaveText('Aktarım tamamlandı.');
+  const digerBaglam = await browser.newContext({ baseURL, extraHTTPHeaders: { 'X-Forwarded-For': '10.200.0.1' } });
+  await digerBaglam.route(`${PLATFORM}/**`, (yol) =>
+    yol.request().url().endsWith('/api/istek')
+      ? yol.fulfill({ json: platformYaniti(platform, yol.request().postDataJSON()) })
+      : yol.fulfill({ contentType: 'text/html', body: sayfa(baseURL) }));
+  const diger = await digerBaglam.newPage();
+  await musteriOlustur(diger);
+  await yatirimiAc(diger);
+  await bagli(diger);
+  await kutu(diger, 'Yatırım hesabı').getByRole('button', { name: 'Bakiyeyi göster' }).click();
+  await expect(kutu(diger, 'Yatırım hesabı')).toContainText('₺1.234,00');
+  expect(platform.anahtarlar.size).toBe(2);
+  await digerBaglam.close();
+  expect(context.pages()).toHaveLength(1);
+});
+
+test('bankanın limiti aşılırsa platforma hiçbir şey gitmez', async ({ page }) => {
   const kart = await aktar(page, '300.000,01', 'Bankaya çek');
   await expect(kart.getByRole('status')).toContainText('Tek seferde en fazla');
-  expect(await platformPenceresi(context).evaluate(() => oku().islenen.length)).toBe(0);
+  expect(tekHesap().islenen).toHaveLength(0);
 });
 
 test('platformda reddedilen çekim parayı oynatmaz', async ({ page }) => {
@@ -70,39 +124,47 @@ test('platformda reddedilen çekim parayı oynatmaz', async ({ page }) => {
   await expect(kart.getByText('Bekleyen aktarımlar')).toHaveCount(0);
 });
 
-test('pencere ortada kapanırsa aktarım bekler, sayfa yenilense de sürdürülür', async ({ page, context }) => {
-  const kart = kutu(page, 'Yatırım hesabı');
-  await kart.getByRole('button', { name: 'Bakiyeyi göster' }).click();
-  await expect(kart).toContainText('Nakit');
-  await platformAyari(context, { sessiz: true });
+test('aktarım sürerken sayfadan çıkılırsa bekler, dönünce sürdürülür', async ({ page }) => {
+  platform.sessiz = true;
   await aktar(page, '2.000', 'Yatırım hesabına gönder');
-  await expect.poll(() => platformPenceresi(context).evaluate(() => oku().islenen.length)).toBe(1);
-  await platformAyari(context, { sessiz: false });
-  await platformPenceresi(context).close();
-  await expect(kart.getByRole('status')).toContainText('sonucu bilinmiyor');
+  await expect.poll(() => tekHesap().islenen.length).toBe(1);
+  await page.getByRole('link', { name: 'Hesabım', exact: true }).click();
   await expect(page.getByText('₺23.000,00').first()).toBeVisible();
 
-  await page.reload();
+  platform.sessiz = false;
+  await yatirimiAc(page);
+  await bagli(page);
+  const kart = kutu(page, 'Yatırım hesabı');
   await kart.getByRole('button', { name: 'Sürdür' }).click();
   await expect(kart.getByRole('status')).toHaveText('Aktarım tamamlandı.');
   await expect(kart.getByText('Bekleyen aktarımlar')).toHaveCount(0);
-  expect(await platformPenceresi(context).evaluate(() => oku().nakit)).toBe(200_000);
+  expect(tekHesap().nakit).toBe(200_000);
   await expect(page.getByText('₺23.000,00').first()).toBeVisible();
 });
 
-test('başka bir adresten gelen sahte onay kabul edilmez', async ({ page, context }) => {
-  const kart = kutu(page, 'Yatırım hesabı');
-  await kart.getByRole('button', { name: 'Bakiyeyi göster' }).click();
-  await expect(kart).toContainText('Nakit');
-  await platformAyari(context, { sessiz: true });
+test('hesap açılamazsa nedeni görünür, aktarım yapılamaz ve yeniden denenebilir', async ({ page }) => {
+  platform.kapali = true;
+  await page.reload();
+  await expect(page.getByText('Kişisel hesaplar şu an kapalı')).toBeVisible();
+  await expect(kutu(page, 'Yatırım hesabı').getByRole('button', { name: 'Bankaya çek' })).toBeDisabled();
+  platform.kapali = false;
+  await page.getByRole('button', { name: 'Yeniden dene' }).click();
+  await bagli(page);
+});
+
+test('başka bir adresten gelen sahte onay kabul edilmez', async ({ page }) => {
   let kimlik;
   page.on('request', (i) => {
     if (i.url().endsWith('/yatirim/cek')) kimlik = i.postDataJSON().kimlik;
   });
+  await aktar(page, '1.000', 'Yatırım hesabına gönder');
+  const kart = kutu(page, 'Yatırım hesabı');
+  await expect(kart.getByRole('status')).toHaveText('Aktarım tamamlandı.');
+  platform.cevapsiz = true;
   await aktar(page, '50', 'Bankaya çek');
   await expect.poll(() => kimlik).toBeTruthy();
   await page.evaluate((k) => window.postMessage({ kaynak: 'yatirim-platformu', surum: 1, tur: 'YANIT', kimlik: k, basarili: true, veri: { durum: 'ISLENDI' } }, '*'), kimlik);
   await page.waitForTimeout(1000);
-  await expect(page.getByText('₺25.000,00').first()).toBeVisible();
+  await expect(page.getByText('₺24.000,00').first()).toBeVisible();
   await expect(kart.getByRole('button', { name: 'Onay bekleniyor…' })).toBeVisible();
 });

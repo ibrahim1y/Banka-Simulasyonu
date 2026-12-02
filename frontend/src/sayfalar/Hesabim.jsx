@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { ApiHatasi, anahtariOku, anahtariYaz, apiAl, apiGonder } from '../api.js';
 import { PROFILLER, etiket, yenileriBasaEkle } from '../bicim.js';
 import { HataKutusu, Kutu, Yukleniyor } from '../bilesenler/ortak.jsx';
@@ -8,7 +9,6 @@ import Hesaplarim from './hesabim/Hesaplarim.jsx';
 import HosGeldin from './hesabim/HosGeldin.jsx';
 import IslemFormlari from './hesabim/IslemFormlari.jsx';
 import Kartlarim from './hesabim/Kartlarim.jsx';
-import YatirimHesabi from './hesabim/YatirimHesabi.jsx';
 
 const SAYFA = 30;
 // Simülasyondaki diğer müşteriler zaman zaman para gönderdiği için sayfa arada bir yenilenir.
@@ -134,7 +134,13 @@ export default function Hesabim() {
         </div>
         <div className="min-w-0 space-y-4">
           <Kartlarim kartlar={ben.kartlar} yenile={yenile} />
-          <YatirimHesabi yenile={yenile} />
+          {/* Yatırım hesabının kendi sayfası var. */}
+          <Kutu baslik="Yatırım hesabı">
+            <p className="text-sm text-slate-600 dark:text-slate-300">Para aktarımı ve alım-satım Yatırım sayfasında.</p>
+            <Link to="/yatirim" className="mt-2 inline-block text-sm font-medium text-teal-700 underline dark:text-teal-400">
+              Yatırım sayfasını aç
+            </Link>
+          </Kutu>
           <Kutu baslik="Tanıdıklarım">
             <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
               Bu sanal müşteriler zaman zaman sana para gönderir. Onlara para göndermek için hesap numaralarını kullanabilirsin.

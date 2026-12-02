@@ -118,7 +118,8 @@ python masaustu/derle.py
 - **Çıktı:** `masaustu/dist/BankaSimulasyonu/BankaSimulasyonu.exe` (klasör yaklaşık 215 MB, tek parça halinde taşınabilir).
 - **Kaynak koddan çalıştırma:** derlemeden denemek için `python masaustu/baslat.py`.
 - **Veriler:** `%LOCALAPPDATA%\BankaSimulasyonu` klasöründe tutulur: çalışma veritabanı, ziyaretçi olay günlüğü, pencerenin tarayıcı verileri (sanal müşterinin anahtarı) ve günlük dosyası. Sanal müşteri bir sonraki açılışta da durur.
-- **Port:** uygulama `127.0.0.1:47615` adresini kullanır; adres sabittir, çünkü müşteri anahtarı adrese bağlı saklanır.
+- **Port:** uygulama `127.0.0.1:47615` adresini kullanır; adres sabittir, çünkü müşteri anahtarı adrese bağlı saklanır. Yatırım platformu da bu adrese izin verir.
+- **Yatırım sayfası** platformu internetten gösterir; bankanın geri kalanı internetsiz çalışır.
 
 ## Testler
 
@@ -161,14 +162,15 @@ Render'ın ücretsiz planında site 15 dakika ziyaret olmazsa uyur. İlk açıl�
 
 ## Yatırım hesabı bağlantısı
 
-Banka, ayrı çalışan bir yatırım platformuyla para aktarabilir. Platformu yeni pencerede açar, iki pencere `postMessage` ile konuşur ve yalnızca birbirlerinin adresinden gelen mesajı kabul eder (`frontend/src/disHesap.js`). Platformun adresi derlemede `VITE_YATIRIM_PLATFORMU_ADRESI` ile verilir; verilmezse yatırım hesabı "bağlı değil" olarak görünür.
+Banka, ayrı çalışan bir yatırım platformuyla para aktarabilir. Platform, Yatırım sayfasında bir çerçeve içinde gösterilir; iki taraf `postMessage` ile konuşur ve yalnızca birbirlerinin adresinden gelen mesajı kabul eder (`frontend/src/disHesap.js`). Platformun adresi derlemede `VITE_YATIRIM_PLATFORMU_ADRESI` ile verilir; verilmezse yatırım hesabı "bağlı değil" olarak görünür.
 
+- **Her müşterinin kendi yatırım hesabı vardır.** Banka, müşterinin anahtarından tek yönlü türetilmiş bir yatırım anahtarı verir; platform bundan banka anahtarını bulamaz.
 - **Her aktarımın tek kullanımlık bir kimliği vardır;** aynı kimlik iki tarafta da yalnızca bir kez işlenir.
 - **Gönderim:** para bankadan düşer ve aktarım bekler; platform işlediğini bildirince tamamlanır.
 - **Çekim:** bankada kayıt açılır, kullanıcı platformda onaylar; platform nakdi düştüğünü bildirince para hesaba yazılır.
-- **Yarım kalırsa** (pencere kapandı, yanıt gelmedi) aktarım bekler. "Sürdür" ve "Geri al" önce platforma sorar; sonuç kesinleşmeden para oynamaz.
+- **Yarım kalırsa** (sayfadan çıkıldı, yanıt gelmedi) aktarım bekler. "Sürdür" ve "Geri al" önce platforma sorar; sonuç kesinleşmeden para oynamaz.
 - **Limit:** tek seferde ve her yönde günde en fazla 300.000 TL.
-- **Sınır:** platformun nakdi kullanıcının tarayıcısındadır, banka onu doğrulayamaz. Bankada zorlanan kural limitlerdir.
+- **Sınır:** platformun nakdi kullanıcının tarayıcısında hesaplanır, banka onu doğrulayamaz. Bankada zorlanan kural limitlerdir.
 
 ## Yasal bildirim
 

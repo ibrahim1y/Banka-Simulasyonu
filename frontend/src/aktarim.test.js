@@ -89,7 +89,7 @@ describe('gönderim', () => {
     expect([banka.bakiye, platform.nakit]).toEqual([500, 500]);
   });
 
-  it('pencere açılamazsa bankada hiçbir şey olmaz', async () => {
+  it('yatırım hesabı açık değilse bankada hiçbir şey olmaz', async () => {
     kopma = 'ac';
     await expect(hizmet.gonder(100)).rejects.toThrow('açılamadı');
     expect(olaylar).toEqual(['ac']);

@@ -60,3 +60,9 @@ test.describe('telefon genişliği', () => {
     expect(await genislik()).toBeLessThanOrEqual(375);
   });
 });
+
+// Yatırım hesabı müşteriye bağlıdır.
+test('müşterisi olmayan ziyaretçi yatırım sayfasından Hesabım sayfasına yönlendirilir', async ({ page }) => {
+  await page.goto('/yatirim');
+  await expect(page.getByText(/Önce bir müşteri oluştur|platformu bağlı değil/)).toBeVisible();
+});

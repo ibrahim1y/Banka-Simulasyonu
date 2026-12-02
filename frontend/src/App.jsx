@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { NavLink, Outlet, Route, Routes } from 'react-router';
+import { NavLink, Outlet, Route, Routes, useLocation } from 'react-router';
 import AltBilgi from './bilesenler/AltBilgi.jsx';
 import SimulasyonBandi from './bilesenler/SimulasyonBandi.jsx';
 import Hesabim from './sayfalar/Hesabim.jsx';
@@ -8,10 +8,13 @@ import { Yukleniyor } from './bilesenler/ortak.jsx';
 
 // Panel grafik kütüphanesini kullandığı için ayrı parça olarak, açıldığında yüklenir.
 const BankaPaneli = lazy(() => import('./sayfalar/BankaPaneli.jsx'));
+const Yatirim = lazy(() => import('./sayfalar/Yatirim.jsx'));
 
-// Uygulamanın iki ana bölümü var: ziyaretçinin kendi sanal müşterisi (Hesabım) ve bütün bankanın akışı (Banka Paneli).
+// Uygulamanın bölümleri: ziyaretçinin kendi sanal müşterisi (Hesabım), yatırım hesabı (Yatırım) ve bütün
+// bankanın akışı (Banka Paneli).
 const BAGLANTILAR = [
   { yol: '/', ad: 'Hesabım' },
+  { yol: '/yatirim', ad: 'Yatırım' },
   { yol: '/panel', ad: 'Banka Paneli' },
 ];
 
@@ -24,6 +27,8 @@ const baglantiSinifi = ({ isActive }) =>
 
 // Bütün sayfalarda ortak olan çerçeve. Sayfanın kendisi Outlet'in yerine çizilir.
 function Yerlesim() {
+  // Yatırım ekranı geniş bir tablo ve grafik düzeni kullandığı için sayfanın genişliğini kaplar.
+  const genis = useLocation().pathname === '/yatirim';
   return (
     <div className="flex min-h-screen flex-col">
       <SimulasyonBandi />
@@ -39,7 +44,7 @@ function Yerlesim() {
           </nav>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+      <main className={`mx-auto w-full flex-1 px-4 py-6 ${genis ? 'max-w-[1800px]' : 'max-w-6xl'}`}>
         <Suspense fallback={<Yukleniyor />}>
           <Outlet />
         </Suspense>
@@ -54,6 +59,7 @@ export default function App() {
     <Routes>
       <Route element={<Yerlesim />}>
         <Route index element={<Hesabim />} />
+        <Route path="yatirim" element={<Yatirim />} />
         <Route path="panel" element={<BankaPaneli />} />
         <Route path="*" element={<SayfaBulunamadi />} />
       </Route>

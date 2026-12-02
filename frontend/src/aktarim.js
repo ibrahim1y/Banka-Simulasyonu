@@ -3,7 +3,7 @@
 // Kural: para ancak karşı tarafın ne yaptığı kesin bilindiğinde son haline getirilir.
 // - Platform "işledim" derse aktarım tamamlanır.
 // - Platform "işlemedim" derse gönderim iade edilir, çekim iptal edilir.
-// - Yanıt gelmezse (pencere kapandı, süre doldu) aktarım bekler; sonra "sürdür" ile platforma sorulur.
+// - Yanıt gelmezse (sayfa kapandı, süre doldu) aktarım bekler; sonra "sürdür" ile platforma sorulur.
 // Aynı aktarım kimliği iki tarafta da yalnızca bir kez işlendiği için adımların tekrarlanması güvenlidir.
 import { BaglantiHatasi, MESAJ_TURLERI, PLATFORM_DURUMLARI } from './disHesap.js';
 
@@ -34,7 +34,7 @@ export const aktarimHizmeti = ({ api, baglanti, kimlikUret = () => crypto.random
   };
 
   const yeni = (mesajTuru, bankadaBaslat) => async (tutarKurus) => {
-    // Pencere, bankada para hareket etmeden önce açılır: açılamazsa hiçbir şey olmamıştır.
+    // Bağlantı, bankada para hareket etmeden önce denetlenir: hesap açık değilse hiçbir şey olmamıştır.
     await baglanti.ac();
     const kimlik = kimlikUret();
     const sonuc = await bankadaBaslat(kimlik, tutarKurus);

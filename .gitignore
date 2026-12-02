@@ -26,3 +26,8 @@ Thumbs.db
 # Masaüstü uygulamasının derleme çıktıları
 masaustu/build/
 masaustu/dist/
+
+# Uçtan uca testlerin geçici çıktıları
+uctan-uca/.veri/
+uctan-uca/test-results/
+uctan-uca/playwright-report/

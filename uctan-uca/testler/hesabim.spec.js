@@ -1,0 +1,118 @@
+// Ziyaretçinin kendi müşterisiyle yaptığı işlemler.
+import { anahtar, expect, hazirOlmasiniBekle, kutu, musteriOlustur, test } from './yardimcilar.js';
+
+test.beforeEach(({ request }) => hazirOlmasiniBekle(request));
+
+const havale = async (page, tutar) => {
+  const form = kutu(page, 'İşlem yap');
+  await form.getByLabel('Tutar (TL)').fill(tutar);
+  await form.getByRole('button', { name: 'Gönder', exact: true }).click();
+  return form.getByRole('status');
+};
+
+test('müşteri açılır, sayfa yenilenince aynı müşteri geri gelir', async ({ page }) => {
+  await musteriOlustur(page);
+  await expect(page.getByText('₺25.000,00').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Bildirimler/ })).toContainText('1');
+  const isim = await page.getByRole('heading', { level: 1 }).textContent();
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(isim);
+});
+
+test('havale onaylanır, bakiye düşer ve panelde görünür', async ({ page }) => {
+  await musteriOlustur(page);
+  const isim = (await page.getByRole('heading', { level: 1 }).textContent()).replace('Merhaba, ', '').trim();
+  await expect(await havale(page, '1.234,56')).toContainText('İşlem onaylandı.');
+  await expect(page.getByText('₺23.765,44').first()).toBeVisible();
+  await expect(kutu(page, 'Hesap hareketleri')).toContainText('₺1.234,56');
+
+  await page.getByRole('link', { name: 'Banka Paneli' }).click();
+  await expect(kutu(page, 'Canlı işlem akışı')).toContainText('₺1.234,56');
+  await page.getByLabel('Müşteri ara').fill(isim);
+  const satir = kutu(page, 'Müşteriler').getByRole('button').filter({ hasText: 'ziyaretçi' });
+  await expect(satir.first()).toContainText(isim);
+});
+
+test('bakiyeyi aşan havale reddedilir ve para hareket etmez', async ({ page }) => {
+  await musteriOlustur(page);
+  const sonuc = await havale(page, '30.000');
+  await expect(sonuc).toContainText('İşlem reddedildi.');
+  await expect(sonuc).toContainText('Yetersiz bakiye');
+  await expect(page.getByText('₺25.000,00').first()).toBeVisible();
+  await expect(kutu(page, 'Hesap hareketleri')).toContainText('Reddedildi');
+});
+
+test('geçersiz tutar sunucuya gönderilmeden uyarılır', async ({ page }) => {
+  await musteriOlustur(page);
+  const form = kutu(page, 'İşlem yap');
+  let gonderildi = false;
+  page.on('request', (istek) => {
+    gonderildi ||= istek.url().endsWith('/api/ben/havale');
+  });
+  await form.getByLabel('Tutar (TL)').fill('on lira');
+  await form.getByRole('button', { name: 'Gönder', exact: true }).click();
+  await expect(form.getByRole('alert')).toContainText('Geçerli bir tutar girin');
+  expect(gonderildi).toBe(false);
+});
+
+test('kapatılan kartla ödeme reddedilir, açılınca onaylanır', async ({ page }) => {
+  await musteriOlustur(page);
+  const kartlar = kutu(page, 'Kartlarım');
+  const form = kutu(page, 'İşlem yap');
+  await form.getByRole('tab', { name: 'Kartla öde' }).click();
+  await expect(form.getByLabel('İş yeri')).toBeEnabled();
+
+  await kartlar.getByRole('button', { name: 'Kartı kapat' }).first().click();
+  await expect(kartlar.getByText('Kullanıma kapalı')).toBeVisible();
+  await form.getByLabel('Tutar (TL)').fill('50');
+  await form.getByRole('button', { name: 'Öde', exact: true }).click();
+  await expect(form.getByRole('status')).toContainText('Kart kullanıma kapalı');
+
+  await kartlar.getByRole('button', { name: 'Kartı aç' }).click();
+  await expect(kartlar.getByText('Kullanıma kapalı')).toHaveCount(0);
+  await form.getByLabel('Tutar (TL)').fill('50');
+  await form.getByRole('button', { name: 'Öde', exact: true }).click();
+  await expect(form.getByRole('status')).toContainText('İşlem onaylandı.');
+  await expect(page.getByText('₺24.950,00').first()).toBeVisible();
+});
+
+test('kredi kartı borcu oluşur ve ödenir', async ({ page }) => {
+  await musteriOlustur(page);
+  const form = kutu(page, 'İşlem yap');
+  await form.getByRole('tab', { name: 'Kartla öde' }).click();
+  await expect(form.getByLabel('İş yeri')).toBeEnabled();
+  const kart = form.getByRole('combobox').first();
+  await kart.selectOption({ value: await kart.locator('option', { hasText: 'Kredi kartı' }).getAttribute('value') });
+  await form.getByLabel('Tutar (TL)').fill('400');
+  await form.getByRole('button', { name: 'Öde', exact: true }).click();
+  await expect(form.getByRole('status')).toContainText('İşlem onaylandı.');
+
+  await form.getByRole('tab', { name: 'Kart borcu öde' }).click();
+  await expect(form).toContainText('Güncel borç: ₺400,00');
+  await form.getByRole('button', { name: 'Tamamını yaz' }).click();
+  await form.getByRole('button', { name: 'Borcu öde' }).click();
+  await expect(form.getByRole('status')).toContainText('İşlem onaylandı.');
+  await expect(form).toContainText('Ödenecek borcunuz yok.');
+  await expect(page.getByText('₺24.600,00').first()).toBeVisible();
+});
+
+test('bildirimler açılınca okundu sayılır', async ({ page }) => {
+  await musteriOlustur(page);
+  const zil = page.getByRole('button', { name: /Bildirimler/ });
+  await zil.click();
+  await expect(page.getByText(/hoş geldiniz/)).toBeVisible();
+  await expect(zil).toHaveText('Bildirimler');
+});
+
+test('sunucu hizmet veremezken anahtar silinmez, düzelince müşteri geri gelir', async ({ page }) => {
+  await musteriOlustur(page);
+  const once = await anahtar(page);
+  const kapali = (yol) => yol.fulfill({ status: 503, json: { detail: 'Simülasyon güncelleniyor' } });
+  await page.route('**/api/ben**', kapali);
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('Simülasyon güncelleniyor');
+  expect(await anahtar(page)).toBe(once);
+  await page.unroute('**/api/ben**', kapali);
+  await page.getByRole('button', { name: 'Tekrar dene' }).click();
+  await expect(page.getByRole('heading', { name: /^Merhaba, / })).toBeVisible();
+});

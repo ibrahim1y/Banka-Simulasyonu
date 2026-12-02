@@ -123,7 +123,12 @@ python masaustu/derle.py
 ```bash
 cd backend && python -m unittest discover
 cd frontend && npm run lint && npm test && npm run build
+
+# Uçtan uca (arayüz derlenmiş olmalı)
+cd uctan-uca && npm install && npx playwright install chromium && npm test
 ```
+
+Uçtan uca testler (`uctan-uca/`), gerçek sunucuyu küçük bir dünyayla başlatıp sayfaları gerçek bir tarayıcıda kullanır: müşteri açma, havale, reddedilen işlemler, kart kapatma, kart borcu, bildirimler, panel ve telefon genişliği. `TARAYICI=msedge` veya `TARAYICI=chrome` ile bilgisayarda kurulu tarayıcı kullanılabilir. Yereldeki veritabanına ve ziyaretçi günlüğüne dokunmazlar.
 
 Backend testleri şunları denetler:
 - işlem motorunun her kuralını

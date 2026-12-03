@@ -11,11 +11,12 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 5
+SEMA_SURUMU = 6
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
-YUKSELTILEBILIR_SURUMLER = ()
+# Sürüm 6 yalnızca bekleyen_islemler tablosunu ekler; sürüm 5 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (5,)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -33,6 +34,8 @@ ISLEM_TURLERI = ("ACILIS", "MAAS", "KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "
                  "VADELI", "FAIZ", "STOPAJ")
 # Vadeli hesabın durumları. BOZULDU, vadesinden önce kapatılan ve faiz almayan hesaptır.
 VADELI_DURUMLARI = ("ACIK", "KAPANDI", "BOZULDU")
+# Onay bekleyen işlemin durumları. Süresi dolan işlem BEKLIYOR kalır; sorgularda süresi dolmuş gösterilir.
+BEKLEYEN_ISLEM_DURUMLARI = ("BEKLIYOR", "ONAYLANDI", "IPTAL")
 # Para isteğinin durumları.
 ISTEK_DURUMLARI = ("BEKLIYOR", "ODENDI", "REDDEDILDI", "IPTAL")
 # Düzenli ödeme talimatı türleri.
@@ -282,6 +285,25 @@ CREATE TABLE IF NOT EXISTS butceler (
     limit_kurus INTEGER NOT NULL CHECK (limit_kurus > 0),
     PRIMARY KEY (musteri_id, kategori)
 );
+
+-- Uyarı kuralına takılan ve müşterinin onayını bekleyen havaleler. Para onaylanana kadar hareket etmez;
+-- onaylanınca havale o anda yeniden kurallardan geçirilerek işlenir ve islem_id yazılır.
+-- uyarilar, takıldığı kuralların JSON listesidir.
+CREATE TABLE IF NOT EXISTS bekleyen_islemler (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    tur TEXT NOT NULL CHECK (tur IN ('HAVALE')),
+    gonderen_hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),
+    alan_hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),
+    tutar_kurus INTEGER NOT NULL CHECK (tutar_kurus > 0),
+    aciklama TEXT NOT NULL,
+    uyarilar TEXT NOT NULL,
+    olusturma INTEGER NOT NULL,
+    durum TEXT NOT NULL DEFAULT 'BEKLIYOR' CHECK (durum IN ({_secenekler(BEKLEYEN_ISLEM_DURUMLARI)})),
+    islem_id INTEGER REFERENCES islemler(id),
+    CHECK ((durum = 'ONAYLANDI') = (islem_id IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS bekleyen_islemler_musteri ON bekleyen_islemler(musteri_id, olusturma);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

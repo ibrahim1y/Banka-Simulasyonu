@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { apiAl, apiGonder } from '../../api.js';
 // Kart harcama formunda sanal kart dahil kart türlerini etiketlemek için kullanılır.
-import { KART_TURLERI, KATEGORILER, etiket, kullanilabilir } from '../../bicim.js';
-import { birincilDugme, girdiSinifi, HataKutusu, Kutu, SonucKutusu } from '../../bilesenler/ortak.jsx';
+// Şüpheli işlem onay kutusunda kural etiketlerini göstermek için KURALLAR eklendi.
+import { KART_TURLERI, KATEGORILER, KURALLAR, etiket, kullanilabilir } from '../../bicim.js';
+// Onay bekleyen işlemde iptal düğmesi için ikincilDugme eklendi.
+import { birincilDugme, girdiSinifi, HataKutusu, ikincilDugme, Kutu, SonucKutusu } from '../../bilesenler/ortak.jsx';
 import { gizliBicimle, useGizli } from '../../gizli.js';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
 // Havale alıcı alanında "@takmaad" algılama ve doğrulama yardımcıları.
@@ -46,7 +48,8 @@ function useGonderim(yenile) {
       setBekliyor(false);
     }
   };
-  return { bekliyor, sonuc, hata, setHata, gonder };
+  // Onay bekleyen havale yanıtını onaylama/iptal sonrası güncelleyebilmek için setSonuc dışarı açıldı.
+  return { bekliyor, sonuc, setSonuc, hata, setHata, gonder };
 }
 
 function TutarAlani({ deger, setDeger }) {
@@ -57,13 +60,16 @@ function TutarAlani({ deger, setDeger }) {
   );
 }
 
-function ParaGonder({ ben, yenile }) {
+function ParaGonder({ ben, yenile, bekleyenler = [] }) {
   const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
   const [alici, setAlici] = useState(ben.tanidiklar[0]?.hesap_no ?? BASKA_HESAP);
   const [baskaHesap, setBaskaHesap] = useState('');
   const [tutar, setTutar] = useState('');
   const [aciklama, setAciklama] = useState(ben.havale_aciklamalari[0]);
-  const { bekliyor, sonuc, hata, setHata, gonder } = useGonderim(yenile);
+  // Onay bekleyen şüpheli havale işlemleri için setSonuc ve onay/iptal durumları eklendi.
+  const { bekliyor, sonuc, setSonuc, hata, setHata, gonder } = useGonderim(yenile);
+  const [onayIsleniyor, setOnayIsleniyor] = useState(false);
+  const [iptalBilgisi, setIptalBilgisi] = useState(null);
   const gizli = useGizli();
   // Alıcı "@takmaad" biçiminde yazıldığında maskeli alıcı bilgisini gecikmeli olarak sorgular.
   const arananTakmaAd = alici === BASKA_HESAP ? aliciTakmaAdi(baskaHesap) : null;
@@ -95,6 +101,8 @@ function ParaGonder({ ben, yenile }) {
 
   const gonderimiBaslat = async (e) => {
     e.preventDefault();
+    // Yeni havale gönderiminde önceki iptal bilgilendirmesi temizlenir.
+    setIptalBilgisi(null);
     const kurus = tutariKurusaCevir(tutar);
     if (kurus === null) return setHata('Geçerli bir tutar girin (ör. 250 veya 250,50).');
     const hesapNo = (alici === BASKA_HESAP ? baskaHesap : alici).trim();
@@ -103,6 +111,50 @@ function ParaGonder({ ben, yenile }) {
       setTutar('');
     }
   };
+
+  // Onay bekleyen şüpheli havale işlemini onaylayıp gerçekleştirir.
+  const bekleyeniOnayla = async () => {
+    if (!sonuc?.bekleyen_id) return;
+    setOnayIsleniyor(true);
+    setHata(null);
+    setIptalBilgisi(null);
+    try {
+      const yanit = await apiGonder(`/api/ben/bekleyen-islemler/${sonuc.bekleyen_id}/onayla`);
+      setSonuc(yanit);
+      await yenile();
+    } catch (err) {
+      setHata(err.message);
+      await yenile();
+    } finally {
+      setOnayIsleniyor(false);
+    }
+  };
+
+  // Onay bekleyen şüpheli havale işlemini iptal eder.
+  const bekleyeniIptalEt = async () => {
+    if (!sonuc?.bekleyen_id) return;
+    setOnayIsleniyor(true);
+    setHata(null);
+    try {
+      await apiGonder(`/api/ben/bekleyen-islemler/${sonuc.bekleyen_id}/iptal`);
+      setSonuc(null);
+      setIptalBilgisi('Bekleyen havale işlemi iptal edildi.');
+      await yenile();
+    } catch (err) {
+      setHata(err.message);
+      await yenile();
+    } finally {
+      setOnayIsleniyor(false);
+    }
+  };
+
+  const onayBekliyor = sonuc?.karar === 'ONAY_BEKLIYOR' && sonuc?.bekleyen_id != null;
+  // Havale sayfadaki karttan onaylanır, iptal edilir veya süresi dolarsa formdaki kutu kapanır.
+  const kayit = onayBekliyor ? bekleyenler.find((b) => b.id === sonuc.bekleyen_id) : null;
+  const sonuclandi = kayit != null && kayit.durum !== 'BEKLIYOR';
+  useEffect(() => {
+    if (sonuclandi) setSonuc(null);
+  }, [sonuclandi, setSonuc]);
 
   return (
     <form onSubmit={gonderimiBaslat} className="space-y-3">
@@ -160,8 +212,56 @@ function ParaGonder({ ben, yenile }) {
         </Alan>
       </div>
       {hata && <HataKutusu mesaj={hata} />}
-      <SonucKutusu sonuc={sonuc} />
-      <button type="submit" disabled={bekliyor} className={birincilDugme}>
+      {/* Güvenlik kontrolüne takılan havale için uyarı ve onay/iptal adımı gösterilir. */}
+      {onayBekliyor ? (
+        <div
+          role="alert"
+          className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-100"
+        >
+          <p className="font-semibold">Bu işlem güvenlik kontrolüne takıldı ve onayınızı bekliyor</p>
+          {sonuc.kural_sonuclari?.length > 0 && (
+            <ul className="list-disc space-y-1 pl-5">
+              {sonuc.kural_sonuclari.map((k) => (
+                <li key={k.kural} title={etiket(KURALLAR, k.kural)}>
+                  {k.mesaj}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="rounded-lg bg-amber-100/80 p-2.5 text-xs font-medium text-amber-950 dark:bg-amber-900/50 dark:text-amber-100">
+            Banka sizi arayıp para göndermenizi asla istemez. Birinin yönlendirmesiyle işlem yapıyorsanız iptal edin.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={onayIsleniyor}
+              onClick={bekleyeniOnayla}
+              className={birincilDugme}
+            >
+              {onayIsleniyor ? 'İşleniyor…' : 'Onayla ve gönder'}
+            </button>
+            <button
+              type="button"
+              disabled={onayIsleniyor}
+              onClick={bekleyeniIptalEt}
+              className={ikincilDugme}
+            >
+              İptal et
+            </button>
+          </div>
+        </div>
+      ) : (
+        <SonucKutusu sonuc={sonuc} />
+      )}
+      {iptalBilgisi && (
+        <p
+          role="status"
+          className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200"
+        >
+          {iptalBilgisi}
+        </p>
+      )}
+      <button type="submit" disabled={bekliyor || onayIsleniyor} className={birincilDugme}>
         {bekliyor ? 'Gönderiliyor…' : 'Gönder'}
       </button>
     </form>
@@ -297,7 +397,7 @@ function BorcOde({ ben, yenile }) {
 
 // Müşterinin yapabileceği işlemler. Her işlem bankanın kurallarından geçer; sonucu formun altında gösterilir.
 // Seçili sekmeyi sayfa tutar; üstteki hızlı işlem düğmeleri de onu değiştirir.
-export default function IslemFormlari({ ben, yenile, sekme, setSekme }) {
+export default function IslemFormlari({ ben, yenile, sekme, setSekme, bekleyenler }) {
   return (
     <Kutu baslik="İşlem yap">
       <div role="tablist" className="mb-5 flex flex-wrap gap-1 rounded-3xl bg-slate-100 p-1 dark:bg-slate-800">
@@ -316,7 +416,7 @@ export default function IslemFormlari({ ben, yenile, sekme, setSekme }) {
           </button>
         ))}
       </div>
-      {sekme === 'havale' && <ParaGonder ben={ben} yenile={yenile} />}
+      {sekme === 'havale' && <ParaGonder ben={ben} yenile={yenile} bekleyenler={bekleyenler} />}
       {sekme === 'kart' && <KartlaOde ben={ben} yenile={yenile} />}
       {sekme === 'borc' && <BorcOde ben={ben} yenile={yenile} />}
     </Kutu>

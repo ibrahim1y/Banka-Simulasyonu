@@ -11,8 +11,8 @@ from api_panel import okuma_db, simulasyon
 from isimler import HAVALE_ACIKLAMALARI
 from islem_motoru import GecersizIstek, IslemSonucu
 from simulasyon import SimulasyonHazirDegil
-from ziyaretci import (KART_LIMIT_ALT_SINIRI_KURUS, KART_LIMIT_UST_SINIRLARI, VADELI_EN_AZ_KURUS, VADELI_SECENEKLERI,
-                       ZiyaretciServisi, anahtar_ozeti, vadeli_stopaji)
+from ziyaretci import (KART_LIMIT_ALT_SINIRI_KURUS, KART_LIMIT_UST_SINIRLARI, ONAY_SURESI_SN, VADELI_EN_AZ_KURUS,
+                       VADELI_SECENEKLERI, BekleyenSonuc, ZiyaretciServisi, anahtar_ozeti, vadeli_stopaji)
 
 router = APIRouter(prefix="/api")
 
@@ -137,8 +137,12 @@ def _calistir(islev, *argumanlar):
 
 
 def _sonuc(sonuc: IslemSonucu) -> dict:
-    return {"islem_id": sonuc.islem_id, "karar": sonuc.karar,
-            "kural_sonuclari": [{"kural": k.kural, "seviye": k.seviye, "mesaj": k.mesaj} for k in sonuc.kural_sonuclari]}
+    yanit = {"islem_id": sonuc.islem_id, "karar": sonuc.karar,
+             "kural_sonuclari": [{"kural": k.kural, "seviye": k.seviye, "mesaj": k.mesaj} for k in sonuc.kural_sonuclari]}
+    # Onaya bırakılan havalede bekleyen kaydın kimliği de döner.
+    if isinstance(sonuc, BekleyenSonuc):
+        yanit["bekleyen_id"] = sonuc.bekleyen_id
+    return yanit
 
 
 @router.post("/ziyaretci", status_code=201)
@@ -162,7 +166,11 @@ def get_ben(db=Depends(okuma_db), m: int = Depends(musteri)):
     detay["kumbara"] = sorgular.kumbara(db, m)
     # Bütçeler, bu ayki harcamayla birlikte.
     detay["butceler"] = sorgular.butceler(db, m)
-    return detay
+    # Onay bekleyen havale sayısı ve kalan sürenin hesaplanması için simülasyonun şimdiki anı.
+    detay["simdi"] = sorgular.simulasyon_zamani(db)
+    detay["bekleyen_islem_sayisi"] = db.execute(
+        "SELECT COUNT(*) FROM bekleyen_islemler WHERE musteri_id = ? AND durum = 'BEKLIYOR' AND olusturma >= ?",
+        (m, detay["simdi"] - ONAY_SURESI_SN)).fetchone()[0]
     return detay
 
 
@@ -346,3 +354,19 @@ def post_sanal_kart_sil(kart_id: int, m: int = Depends(musteri), s: ZiyaretciSer
 @router.post("/ben/butce", status_code=204)
 def post_butce(istek: ButceIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     _calistir(s.butce_ayari, m, istek.kategori, istek.limit_kurus)
+
+
+# Onay bekleyen havaleler; onaylama ve iptal.
+@router.get("/ben/bekleyen-islemler")
+def get_bekleyen_islemler(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return sorgular.bekleyen_islemler(db, m, ONAY_SURESI_SN)
+
+
+@router.post("/ben/bekleyen-islemler/{bekleyen_id}/onayla")
+def post_bekleyen_onayla(bekleyen_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _sonuc(_calistir(s.bekleyen_onayla, m, bekleyen_id))
+
+
+@router.post("/ben/bekleyen-islemler/{bekleyen_id}/iptal", status_code=204)
+def post_bekleyen_iptal(bekleyen_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.bekleyen_iptal, m, bekleyen_id)

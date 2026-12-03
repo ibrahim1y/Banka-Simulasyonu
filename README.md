@@ -28,6 +28,8 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 - Harcama analizi: son aylarda gelen ve giden para, bu ayın harcamalarının kategorilere dağılımı ve geçen ayın aynı dönemiyle karşılaştırma. Kart borcu ödemesi ve yatırım aktarımı gibi kendi hesapların arasındaki hareketler sayılmaz.
 - Bakiye gizleme: tek dokunuşla bakiye, borç ve harcama tutarlarının yerine nokta gösterilir.
 - Hesap hareketleri ve bildirimler. Sonuç kutusu, işlemin hangi kurala takıldığını anlatır.
+- Şüpheli işlemde onay adımı: uyarı kuralına takılan havaleler hemen gerçekleşmez; 15 dakika içinde onaylanabilir veya iptal edilebilir.
+- Güvenlik eğitimi: kurgusal dolandırıcılık senaryoları, anlık geri bildirim, puan takibi ve temel güvenlik kuralları.
 - Tanıdık sanal müşteriler zaman zaman ziyaretçiye para gönderir.
 
 **Banka Paneli**
@@ -35,6 +37,7 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 - Son 30 günün işlem hacmi; uyarı alan ve reddedilen işlemlerin günlük grafiği. Grafikler tablo olarak da görüntülenebilir.
 - Canlı işlem akışı (Server-Sent Events).
 - Kurallara takılan işlemler, kategori dağılımı, müşteri arama ve müşteri ayrıntısı.
+- Kural laboratuvarı: uyarı kurallarının eşiklerini geçmiş işlemler üzerinde deneyerek etkisini ve değişen örnek işlemleri gerçek kuralları değiştirmeden inceleme.
 
 ## İşlem motoru ve kurallar
 

@@ -136,6 +136,46 @@ class PanelTestleri(unittest.TestCase):
         self.assertTrue(all("event: islem\ndata: {" in m and m.endswith("\n\n") for m in mesajlar))
         self.assertEqual(api_panel.akis_mesajlari(db, en_son), ([], en_son))
 
+    # Kural laboratuvarı mevcut eşiklerle kayıtlı uyarıların aynısını bulur, eşik düşünce daha çok işaretler.
+    def test_kural_laboratuvari(self):
+        api_panel.lab_siniri = koruma.HizSiniri()
+        tanim = self._al("/api/panel/kural-laboratuvari")
+        self.assertEqual(tanim["ayarlar"]["olagandisi_carpan"], 5)
+        self.assertIn("gece_yuksek_tutar_kurus", [a["anahtar"] for a in tanim["alanlar"]])
+        dene = lambda govde, kod=200: self._gonder("/api/panel/kural-laboratuvari", govde, kod)  # noqa: E731
+
+        mevcut = dene({"gun": 7})
+        bit = sorgular.simulasyon_zamani(self.sim.db)
+        kayitli = dict(self.sim.db.execute(
+            "SELECT u.kural, COUNT(*) FROM uyarilar u JOIN islemler i ON i.id = u.islem_id WHERE u.seviye = 'UYARI'"
+            " AND i.musteri_id IS NOT NULL AND i.zaman > ? AND i.zaman <= ? GROUP BY u.kural", (bit - 7 * GUN, bit)).fetchall())
+        self.assertTrue(kayitli)
+        for k in mevcut["kurallar"]:
+            self.assertEqual((k["kural"], k["mevcut"], k["yeni"]), (k["kural"], kayitli.get(k["kural"], 0), k["mevcut"]))
+        self.assertEqual(mevcut["yeni_isaretlenen"], [])
+
+        siki = dene({"gun": 7, "ayarlar": {"olagandisi_carpan": 1, "olagandisi_genel_carpan": 1, "gece_yuksek_tutar_kurus": 0}})
+        olagandisi = next(k for k in siki["kurallar"] if k["kural"] == "OLAGANDISI_TUTAR")
+        self.assertGreater(olagandisi["yeni"], olagandisi["mevcut"])
+        self.assertGreater(siki["isaretli"]["yeni"], siki["isaretli"]["mevcut"])
+        self.assertTrue(siki["yeni_isaretlenen"] and all(o["kurallar"] for o in siki["yeni_isaretlenen"]))
+        self.assertLessEqual(len(siki["yeni_isaretlenen"]), 10)
+
+        dene({"gun": 7, "ayarlar": {"bilinmeyen": 1}}, 422)
+        dene({"gun": 7, "ayarlar": {"olagandisi_carpan": 0}}, 422)
+        dene({"gun": 7, "ayarlar": {"gece_baslangic_saati": 6, "gece_bitis_saati": 6}}, 422)
+        dene({"gun": 5}, 422)
+        dene({"gun": 7, "ayarlar": {"olagandisi_carpan": True}}, 422)
+
+        api_panel.lab_siniri = koruma.HizSiniri(sinir=1)
+        dene({"gun": 1})
+        dene({"gun": 1}, 429)
+
+    def _gonder(self, adres, govde, kod=200):
+        yanit = self.istemci.post(adres, json=govde)
+        self.assertEqual(yanit.status_code, kod, yanit.text)
+        return yanit.json()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -708,6 +708,67 @@ class ZiyaretciTestleri(unittest.TestCase):
         self._gonder("/api/ben/butce", {"kategori": "MARKET"}, 204)
         self.assertEqual(self._al("/api/ben")["butceler"], [])
 
+    # Uyarıya takılan havale onay bekler; onaylanınca gerçekleşir, iptal edilen veya süresi dolan
+    # havalede para hareket etmez. Sunucu yeniden açıldığında aynı durum oluşur.
+    def test_supheli_havale_onay_bekler(self):
+        once = self._bakiye(self.vadesiz["id"])
+        self.assertEqual(self._havale(100 * TL)["karar"], "ONAY")
+        self.assertEqual(self._havale(100 * TL)["karar"], "ONAY")
+        # Aynı alıcıya bir saat içinde üçüncü havale uyarı kuralına takılır.
+        bekleyen = self._havale(300 * TL)
+        self.assertEqual((bekleyen["karar"], bekleyen["islem_id"]), ("ONAY_BEKLIYOR", None))
+        self.assertEqual([k["kural"] for k in bekleyen["kural_sonuclari"]], ["TEKRARLI_HAVALE"])
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once - 200 * TL)
+        self.assertEqual(self._al("/api/ben")["bekleyen_islem_sayisi"], 1)
+        self.assertTrue(any("onayınızı bekliyor" in b["mesaj"] for b in self._al("/api/ben/bildirimler")))
+        liste = self._al("/api/ben/bekleyen-islemler")
+        self.assertEqual((liste[0]["id"], liste[0]["durum"], liste[0]["tutar_kurus"], liste[0]["uyarilar"][0]["kural"]),
+                         (bekleyen["bekleyen_id"], "BEKLIYOR", 300 * TL, "TEKRARLI_HAVALE"))
+        self.assertEqual(liste[0]["alici_hesap_no"], self.alici["numara"])
+
+        sonuc = self._gonder(f"/api/ben/bekleyen-islemler/{bekleyen['bekleyen_id']}/onayla")
+        self.assertEqual(sonuc["karar"], "UYARI")
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once - 500 * TL)
+        self.assertEqual(self._al("/api/ben/bekleyen-islemler")[0]["islem_id"], sonuc["islem_id"])
+        self._gonder(f"/api/ben/bekleyen-islemler/{bekleyen['bekleyen_id']}/onayla", kod=422)
+
+        iptal = self._havale(400 * TL)["bekleyen_id"]
+        self._gonder(f"/api/ben/bekleyen-islemler/{iptal}/iptal", kod=204)
+        self._gonder(f"/api/ben/bekleyen-islemler/{iptal}/onayla", kod=422)
+
+        geciken = self._havale(500 * TL)["bekleyen_id"]
+        self.saat.zaman += 16 * 60
+        self.sim.ilerle(int(self.saat.zaman))
+        self._gonder(f"/api/ben/bekleyen-islemler/{geciken}/onayla", kod=422)
+        durumlar = [k["durum"] for k in self._al("/api/ben/bekleyen-islemler")]
+        self.assertEqual(durumlar, ["SURESI_DOLDU", "IPTAL", "ONAYLANDI"])
+        self.assertEqual(self._al("/api/ben")["bekleyen_islem_sayisi"], 0)
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once - 500 * TL)
+
+        tablo = self.sim.db.execute("SELECT * FROM bekleyen_islemler").fetchall()
+        ozet = _ozet(self.sim.db)
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), yeniden.db.execute("SELECT * FROM bekleyen_islemler").fetchall()), (ozet, tablo))
+        self.sim = yeniden
+
+    # Onay beklerken bakiye azalırsa onaylanan havale reddedilir ve listede Reddedildi görünür.
+    def test_onayda_reddedilen_havale(self):
+        self._havale(100 * TL)
+        self._havale(100 * TL)
+        bekleyen = self._havale(20_000 * TL)["bekleyen_id"]
+        self._gonder("/api/ben/vadeli", {"tutar_kurus": 10_000 * TL, "vade_gun": 32}, 201)
+        once = self._bakiye(self.vadesiz["id"])
+        self.assertEqual(self._gonder(f"/api/ben/bekleyen-islemler/{bekleyen}/onayla")["karar"], "RET")
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once)
+        self.assertEqual(self._al("/api/ben/bekleyen-islemler")[0]["durum"], "REDDEDILDI")
+
+    # Onaya bırakılamayacak havale (ör. yetersiz bakiye) doğrudan reddedilir, bekleyen kayıt açılmaz.
+    def test_reddedilecek_havale_onay_beklemez(self):
+        self.assertEqual(self._havale(100 * TL)["karar"], "ONAY")
+        self.assertEqual(self._havale(100 * TL)["karar"], "ONAY")
+        self.assertEqual(self._havale(900_000 * TL)["karar"], "RET")
+        self.assertEqual(self._al("/api/ben/bekleyen-islemler"), [])
+
 
 @unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "TEST_DATABASE_URL tanımlı değil")
 class PostgresGunlukTestleri(unittest.TestCase):

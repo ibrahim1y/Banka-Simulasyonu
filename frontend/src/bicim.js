@@ -84,7 +84,8 @@ export const KURALLAR = {
   TEKRARLI_HAVALE: 'Tekrarlı havale',
 };
 
-export const KARARLAR = { ONAY: 'Onaylandı', UYARI: 'Uyarı', RET: 'Reddedildi' };
+// Onay bekleyen şüpheli havale kararı etiketlere eklendi.
+export const KARARLAR = { ONAY: 'Onaylandı', UYARI: 'Uyarı', RET: 'Reddedildi', ONAY_BEKLIYOR: 'Onay bekliyor' };
 
 export const PROFILLER = {
   OGRENCI: 'Öğrenci',

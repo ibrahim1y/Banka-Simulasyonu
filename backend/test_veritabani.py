@@ -57,7 +57,9 @@ class SemaTestleri(unittest.TestCase):
              # Vadeli mevduat tablosu.
              "vadeli_hesaplar",
              # Kategori bütçeleri.
-             "butceler"},
+             "butceler",
+             # Onay bekleyen havaleler.
+             "bekleyen_islemler"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):
@@ -71,10 +73,13 @@ class SemaTestleri(unittest.TestCase):
         if not veritabani.YUKSELTILEBILIR_SURUMLER:
             self.skipTest("Yükseltilebilen eski sürüm yok")
         self.db.execute("DROP TABLE kart_ayarlari")
+        # Sürüm 5 dosyasında onay bekleyen işlemler tablosu yoktur; yükseltmede eklenir.
+        self.db.execute("DROP TABLE bekleyen_islemler")
         self.db.execute(f"PRAGMA user_version = {veritabani.YUKSELTILEBILIR_SURUMLER[-1]}")
         veritabani.semayi_kur(self.db)
         self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], veritabani.SEMA_SURUMU)
         self.db.execute("SELECT * FROM kart_ayarlari")
+        self.db.execute("SELECT * FROM bekleyen_islemler")
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM musteriler").fetchone()[0], 1)
 
     # Sürüm 3 dosyasında yeni hesap türünü kabul etmeyen CHECK kısıtı vardır, yükseltilmeden reddedilir.

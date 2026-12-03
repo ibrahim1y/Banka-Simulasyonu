@@ -6,13 +6,18 @@ from typing import Iterator
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field, StrictInt
 
+import koruma
+import kural_laboratuvari
 import sorgular
 from veritabani import ISLEM_TURLERI, KARARLAR, IS_YERI_KATEGORILERI
 
 router = APIRouter(prefix="/api")
 # Canlı akışa yeni bağlanan istemciye gönderilen son işlem sayısı.
 AKIS_ILK_ISLEM = 15
+# Kural laboratuvarı denemesi birkaç saniye işlemci harcayabilir; adres başına dakikada sınırlıdır.
+lab_siniri = koruma.HizSiniri(sinir=12, pencere=60)
 
 
 def simulasyon(request: Request):
@@ -122,3 +127,27 @@ async def get_akis(request: Request, sim=Depends(simulasyon), son: int | None = 
 
     return StreamingResponse(uret(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# Kural laboratuvarı. Eşikler değiştirilirse geçmiş işlemlerde kaç uyarı çıkacağı hesaplanır;
+# bankanın çalışan kuralları değişmez.
+class LabIstegi(BaseModel):
+    gun: int = 3
+    # Sıkı tam sayı: true/false gibi değerler sayıya çevrilip kabul edilmez.
+    ayarlar: dict[str, StrictInt] = Field(default_factory=dict, max_length=len(kural_laboratuvari.ALANLAR))
+
+
+@router.get("/panel/kural-laboratuvari")
+def get_kural_laboratuvari(sim=Depends(simulasyon)):
+    return kural_laboratuvari.ayar_tanimlari(sim.motor.ayarlar)
+
+
+@router.post("/panel/kural-laboratuvari")
+def post_kural_laboratuvari(istek: LabIstegi, request: Request, db=Depends(okuma_db), sim=Depends(simulasyon)):
+    adres = koruma.istemci_adresi(request.headers, request.client.host if request.client else "")
+    if not lab_siniri.izin_ver(adres):
+        raise HTTPException(429, "Kısa sürede çok fazla deneme yapıldı, biraz sonra tekrar deneyin")
+    try:
+        return kural_laboratuvari.dene(db, sim.motor.ayarlar, istek.gun, istek.ayarlar)
+    except kural_laboratuvari.GecersizAyar as hata:
+        raise HTTPException(422, str(hata)) from hata

@@ -1,4 +1,5 @@
 # Arayüze veri hazırlayan okuma sorguları. Hepsi yalnızca okur; yazma işlem motorunun ve simülasyonun işidir.
+import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -378,3 +379,24 @@ def bu_ayki_kategori_harcamasi(db: sqlite3.Connection, musteri_id: int, kategori
     return db.execute("SELECT COALESCE(SUM(i.tutar_kurus), 0) FROM islemler i JOIN is_yerleri y ON y.id = i.is_yeri_id"
                       " WHERE i.musteri_id = ? AND i.tur = 'KART_HARCAMA' AND i.karar <> 'RET' AND y.kategori = ?"
                       " AND i.zaman >= ? AND i.zaman <= ?", (musteri_id, kategori, ay_basi, zaman)).fetchone()[0]
+
+
+# Müşterinin onay bekleyen ve sonuçlanmış son havaleleri. Süresi dolup hâlâ BEKLIYOR olan kayıt
+# SURESI_DOLDU olarak gösterilir. Onaylandığı anda bakiye yetmediği için reddedilen havale REDDEDILDI olarak gösterilir.
+# Bekleyenler her zaman listenin başındadır; sonuçlanmış kayıtlar onları listeden itemez.
+def bekleyen_islemler(db: sqlite3.Connection, musteri_id: int, onay_suresi_sn: int, adet: int = 20) -> list[dict]:
+    simdi = simulasyon_zamani(db)
+    sonuc = []
+    for s in db.execute("SELECT b.*, h.numara, m.ad, m.soyad, i.karar FROM bekleyen_islemler b"
+                        " JOIN hesaplar h ON h.id = b.alan_hesap_id LEFT JOIN musteriler m ON m.id = h.musteri_id"
+                        " LEFT JOIN islemler i ON i.id = b.islem_id WHERE b.musteri_id = ?"
+                        " ORDER BY b.durum = 'BEKLIYOR' DESC, b.id DESC LIMIT ?", (musteri_id, adet)):
+        son = s["olusturma"] + onay_suresi_sn
+        durum = "SURESI_DOLDU" if s["durum"] == "BEKLIYOR" and simdi > son else s["durum"]
+        if durum == "ONAYLANDI" and s["karar"] == "RET":
+            durum = "REDDEDILDI"
+        sonuc.append({"id": s["id"], "tur": s["tur"], "tutar_kurus": s["tutar_kurus"], "alici_hesap_no": s["numara"],
+                      "alici_ad": ad_maskele(s["ad"], s["soyad"]) if s["ad"] else None, "aciklama": s["aciklama"],
+                      "olusturma": s["olusturma"], "son_gecerlilik": son, "durum": durum, "islem_id": s["islem_id"],
+                      "uyarilar": json.loads(s["uyarilar"])})
+    return sonuc

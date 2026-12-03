@@ -24,6 +24,10 @@ import VadeliMevduat from './hesabim/VadeliMevduat.jsx';
 import KrediHesaplayici from './hesabim/KrediHesaplayici.jsx';
 // Aylık kategori bütçesi kartı Hesabım sayfasına eklenir.
 import Butceler from './hesabim/Butceler.jsx';
+// Şüpheli işlemlerde onay bekleyen havaleler kartı Hesabım sayfasına eklenir.
+import BekleyenIslemler from './hesabim/BekleyenIslemler.jsx';
+// Dolandırıcılık senaryoları güvenlik eğitimi kartı Hesabım sayfasına eklenir.
+import GuvenlikEgitimi from './hesabim/GuvenlikEgitimi.jsx';
 
 const SAYFA = 30;
 // Simülasyondaki diğer müşteriler zaman zaman para gönderdiği için sayfa arada bir yenilenir.
@@ -32,6 +36,7 @@ const YENILEME_ARALIGI_MS = 15_000;
 // Harcama analizi de sayfayla birlikte yenilenir.
 // Para istekleri ve düzenli ödeme talimatları da sayfayla birlikte getirilir.
 // Vadeli mevduat seçenekleri ve hesapları da sayfayla birlikte getirilir.
+// Onay bekleyen şüpheli işlemler de sayfayla birlikte getirilir.
 const getir = () =>
   Promise.all([
     apiAl('/api/ben'),
@@ -40,6 +45,7 @@ const getir = () =>
     apiAl('/api/ben/istekler'),
     apiAl('/api/ben/talimatlar'),
     apiAl('/api/ben/vadeli'),
+    apiAl('/api/ben/bekleyen-islemler'),
   ]);
 
 // Bakiyenin altındaki hızlı işlemler. İlk üçü aşağıdaki formun ilgili sekmesini açar.
@@ -71,6 +77,8 @@ export default function Hesabim() {
   const [talimatlar, setTalimatlar] = useState([]);
   // Vadeli mevduat seçenekleri ve hesap listesi durumu.
   const [vadeli, setVadeli] = useState(null);
+  // Onay bekleyen ve son sonuçlanan şüpheli havale kayıtları.
+  const [bekleyenIslemler, setBekleyenIslemler] = useState([]);
   const [sonaGelindi, setSonaGelindi] = useState(false);
   const [eskilerYukleniyor, setEskilerYukleniyor] = useState(false);
   const [hata, setHata] = useState(null);
@@ -81,16 +89,21 @@ export default function Hesabim() {
 
   // Para istekleri ve talimatları yenileme yanıtıyla güncellenir.
   // Vadeli mevduat verisi de yenileme yanıtıyla güncellenir.
-  const uygula = useCallback(([yeniBen, ilkSayfa, yeniAnaliz, yeniIstekler, yeniTalimatlar, yeniVadeli]) => {
-    setBen(yeniBen);
-    setAnaliz(yeniAnaliz);
-    setIstekler(yeniIstekler);
-    setTalimatlar(yeniTalimatlar);
-    setVadeli(yeniVadeli);
-    setHareketler((onceki) => yenileriBasaEkle(onceki, ilkSayfa));
-    if (ilkSayfa.length < SAYFA) setSonaGelindi(true);
-    setHata(null);
-  }, []);
+  // Onay bekleyen işlemler listesi de yenileme yanıtıyla güncellenir.
+  const uygula = useCallback(
+    ([yeniBen, ilkSayfa, yeniAnaliz, yeniIstekler, yeniTalimatlar, yeniVadeli, yeniBekleyenler]) => {
+      setBen(yeniBen);
+      setAnaliz(yeniAnaliz);
+      setIstekler(yeniIstekler);
+      setTalimatlar(yeniTalimatlar);
+      setVadeli(yeniVadeli);
+      setBekleyenIslemler(yeniBekleyenler ?? []);
+      setHareketler((onceki) => yenileriBasaEkle(onceki, ilkSayfa));
+      if (ilkSayfa.length < SAYFA) setSonaGelindi(true);
+      setHata(null);
+    },
+    [],
+  );
 
   const hatayiIsle = useCallback((e) => {
     if (e instanceof ApiHatasi && e.durum === 401) {
@@ -164,6 +177,8 @@ export default function Hesabim() {
     setTalimatlar([]);
     // Müşteri unutulduğunda vadeli mevduat verisi temizlenir.
     setVadeli(null);
+    // Müşteri unutulduğunda bekleyen işlemler listesi temizlenir.
+    setBekleyenIslemler([]);
   };
 
   if (!anahtar) return <HosGeldin olustur={olustur} bekliyor={olusturuluyor} hata={hata} not={not} />;
@@ -191,6 +206,8 @@ export default function Hesabim() {
         <Bildirimler okunmamis={ben.okunmamis_bildirim} yenile={yenile} />
       </div>
       {hata && <HataKutusu mesaj={hata} tekrarDene={yenile} />}
+      {/* Onay bekleyen şüpheli işlemler varsa sayfanın üstünde dikkat çeken kart olarak gösterilir. */}
+      <BekleyenIslemler bekleyenler={bekleyenIslemler} simdi={ben.simdi} yenile={yenile} />
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-12">
         <div className="min-w-0 space-y-8">
           <VadesizBakiye hesap={vadesiz} />
@@ -207,7 +224,8 @@ export default function Hesabim() {
             </Link>
           </div>
           <div ref={formlar}>
-            <IslemFormlari ben={ben} yenile={yenile} sekme={sekme} setSekme={setSekme} />
+            {/* Bekleyen işlemler forma da verilir; karttan onaylanan havalenin kutusu formda kapanır. */}
+            <IslemFormlari ben={ben} yenile={yenile} sekme={sekme} setSekme={setSekme} bekleyenler={bekleyenIslemler} />
           </div>
           {/* Vadeli mevduat açma, canlı getiri önizleme ve hesap bozma kartı. */}
           <VadeliMevduat vadeli={vadeli} vadesiz={vadesiz} yenile={yenile} />
@@ -227,6 +245,8 @@ export default function Hesabim() {
             sonaGelindi={sonaGelindi}
             yukleniyor={eskilerYukleniyor}
           />
+          {/* Kurgusal dolandırıcılık senaryoları ve temel güvenlik kuralları kartı. */}
+          <GuvenlikEgitimi />
         </div>
         <div className="min-w-0 space-y-5">
           <Kartlarim kartlar={ben.kartlar} limitAraligi={ben.kart_limit_araligi} yenile={yenile} />

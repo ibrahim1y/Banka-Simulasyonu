@@ -105,6 +105,16 @@ class IslemMotoru:
                 islem_id = self._kaydet(istek, karar, sonuclar, alan)
             return IslemSonucu(islem_id, karar, sonuclar)
 
+    # İşlemi kaydetmeden kurallardan geçirir ve sonuçları döner. Onay adımı, uyarıya takılacak
+    # işlemi gerçekleştirmeden önce müşteriye sormak için kullanır.
+    def on_degerlendir(self, istek: IslemIstegi) -> list[KuralSonucu]:
+        with self._kilit:
+            gonderen, _alan, kart = self._gecerlilik_denetimi(istek)
+            sonuclar = self._ret_kurallari(istek, gonderen, kart)
+            if istek.musteri_id is not None and istek.tur in MUSTERI_CIKISLARI:
+                sonuclar += self._uyari_kurallari(istek)
+            return sonuclar
+
     def yatirim_limitleri(self, musteri_id: int, yon: str, tutar_kurus: int, zaman: int) -> list[KuralSonucu]:
         """Yatırım platformuyla aktarımın limitleri. Bekleyen aktarımlar da günlük toplama girer;
         iade edilen ve iptal edilenler girmez."""

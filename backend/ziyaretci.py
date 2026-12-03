@@ -10,6 +10,7 @@
 # Kimlik: ziyaretçiye rastgele bir anahtar verilir ve tarayıcısında saklanır. Sunucu anahtarın yalnızca SHA-256 özetini tutar.
 # Ad, e-posta, şifre gibi hiçbir kişisel bilgi istenmez; müşterinin adı da kurgusal olarak üretilir.
 import hashlib
+import json
 import re
 import secrets
 
@@ -59,6 +60,8 @@ TALIMAT_EN_FAZLA_KURUS = 50_000_00
 VADELI_SECENEKLERI = {32: 3_800, 92: 4_000, 181: 3_700, 365: 3_400}
 VADELI_EN_AZ_KURUS = 1_000_00
 EN_FAZLA_VADELI = 5
+# Uyarıya takılan havale bu süre içinde onaylanmazsa geçersiz olur.
+ONAY_SURESI_SN = 15 * 60
 
 
 # TL mevduatta vadeye göre stopaj: 6 aya kadar %17,5, 1 yıla kadar %15, daha uzunsa %10.
@@ -67,6 +70,13 @@ def vadeli_stopaji(vade_gun: int) -> int:
 
 
 AKTARIM_KIMLIGI = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+# Havale uyarıya takıldı ve müşterinin onayını bekliyor; para hareket etmedi, islem_id yoktur.
+class BekleyenSonuc(IslemSonucu):
+    def __init__(self, bekleyen_id, kural_sonuclari):
+        super().__init__(None, "ONAY_BEKLIYOR", kural_sonuclari)
+        self.bekleyen_id = bekleyen_id
 
 
 class AktarimSonucu(IslemSonucu):
@@ -116,6 +126,9 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("SANAL_KART_SIL", self._sanal_kart_sil)
         # Kategori bütçesi belirleme ve kaldırma.
         sim.ziyaretci_olayi_tanimla("BUTCE_AYARI", self._butce_ayari)
+        # Onay bekleyen havaleyi onaylama ve iptal etme.
+        sim.ziyaretci_olayi_tanimla("BEKLEYEN_ONAYLA", self._bekleyen_onayla)
+        sim.ziyaretci_olayi_tanimla("BEKLEYEN_IPTAL", self._bekleyen_iptal)
 
     @property
     def db(self):
@@ -136,12 +149,21 @@ class ZiyaretciServisi:
             with self.sim.kilit:
                 self.sim.ziyaretci_denetimi()
                 alici_no = self._takma_ad_coz(alici[1:])
+                # onay_adimi, olayın onay adımı varken verildiğini gösterir. Günlükteki eski havaleler
+                # bu alan olmadan yeniden oynatılır ve eskisi gibi doğrudan işlenir.
                 return self.sim.ziyaretci_olayi("HAVALE", {
                     "musteri_id": musteri_id, "gonderen_hesap_id": gonderen_hesap_id, "alici_hesap_no": alici_no,
-                    "tutar_kurus": tutar_kurus, "aciklama": aciklama})
+                    "tutar_kurus": tutar_kurus, "aciklama": aciklama, "onay_adimi": True})
         return self.sim.ziyaretci_olayi("HAVALE", {
             "musteri_id": musteri_id, "gonderen_hesap_id": gonderen_hesap_id, "alici_hesap_no": alici.upper(),
-            "tutar_kurus": tutar_kurus, "aciklama": aciklama})
+            "tutar_kurus": tutar_kurus, "aciklama": aciklama, "onay_adimi": True})
+
+    # Onay bekleyen havaleyi gerçekleştirir veya iptal eder.
+    def bekleyen_onayla(self, musteri_id: int, bekleyen_id: int) -> IslemSonucu:
+        return self.sim.ziyaretci_olayi("BEKLEYEN_ONAYLA", {"musteri_id": musteri_id, "bekleyen_id": bekleyen_id})
+
+    def bekleyen_iptal(self, musteri_id: int, bekleyen_id: int) -> None:
+        self.sim.ziyaretci_olayi("BEKLEYEN_IPTAL", {"musteri_id": musteri_id, "bekleyen_id": bekleyen_id})
 
     def kart_harcamasi(self, musteri_id: int, kart_id: int, is_yeri_id: int, tutar_kurus: int) -> IslemSonucu:
         return self.sim.ziyaretci_olayi("KART_HARCAMA", {
@@ -273,9 +295,57 @@ class ZiyaretciServisi:
         alici = self.db.execute("SELECT id, tur FROM hesaplar WHERE numara = ?", (veri["alici_hesap_no"],)).fetchone()
         if alici is None or alici["tur"] != "VADESIZ":
             raise GecersizIstek("Alıcı hesap bulunamadı")
-        return self.sim.motor.isle(IslemIstegi(
+        istek = IslemIstegi(
             zaman, "HAVALE", "ZIYARETCI", veri["gonderen_hesap_id"], alici["id"], veri["tutar_kurus"], veri["aciklama"],
-            musteri_id=veri["musteri_id"]))
+            musteri_id=veri["musteri_id"])
+        # Reddedilmeyecek ama uyarıya takılacak havale hemen yapılmaz; müşterinin onayına bırakılır.
+        if veri.get("onay_adimi"):
+            sonuclar = self.sim.motor.on_degerlendir(istek)
+            if sonuclar and all(s.seviye == "UYARI" for s in sonuclar):
+                return self._onaya_birak(zaman, istek, sonuclar)
+        return self.sim.motor.isle(istek)
+
+    # Havaleyi bekleyen işlemlere yazar ve müşteriye bildirim gönderir.
+    def _onaya_birak(self, zaman: int, istek: IslemIstegi, sonuclar) -> BekleyenSonuc:
+        uyarilar = json.dumps([{"kural": s.kural, "mesaj": s.mesaj} for s in sonuclar], ensure_ascii=False)
+        with self.db:
+            bekleyen_id = self.db.execute(
+                "INSERT INTO bekleyen_islemler (musteri_id, tur, gonderen_hesap_id, alan_hesap_id, tutar_kurus, aciklama,"
+                " uyarilar, olusturma) VALUES (?, 'HAVALE', ?, ?, ?, ?, ?, ?)",
+                (istek.musteri_id, istek.gonderen_hesap_id, istek.alan_hesap_id, istek.tutar_kurus, istek.aciklama,
+                 uyarilar, zaman)).lastrowid
+            self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)", (
+                istek.musteri_id, zaman,
+                f"{kurus_bicimle(istek.tutar_kurus)} tutarındaki havaleniz güvenlik kontrolüne takıldı ve onayınızı bekliyor. "
+                f"{ONAY_SURESI_SN // 60} dakika içinde onaylamazsanız gönderilmez."))
+        return BekleyenSonuc(bekleyen_id, sonuclar)
+
+    def _bekleyen(self, veri: dict):
+        b = self.db.execute("SELECT * FROM bekleyen_islemler WHERE id = ? AND musteri_id = ?",
+                            (veri["bekleyen_id"], veri["musteri_id"])).fetchone()
+        if b is None or b["durum"] != "BEKLIYOR":
+            raise GecersizIstek("Onay bekleyen işlem bulunamadı")
+        return b
+
+    # Onaylanan havale o anki duruma göre yeniden kurallardan geçer; uyarı yine kayda geçer
+    # ama bu kez işlem gerçekleşir. Bakiye o arada azaldıysa reddedilebilir.
+    def _bekleyen_onayla(self, zaman: int, veri: dict) -> IslemSonucu:
+        b = self._bekleyen(veri)
+        if zaman > b["olusturma"] + ONAY_SURESI_SN:
+            raise GecersizIstek("İşlemin onay süresi doldu")
+        sonuc = self.sim.motor.isle(IslemIstegi(
+            zaman, "HAVALE", "ZIYARETCI", b["gonderen_hesap_id"], b["alan_hesap_id"], b["tutar_kurus"], b["aciklama"],
+            musteri_id=b["musteri_id"]))
+        with self.db:
+            self.db.execute("UPDATE bekleyen_islemler SET durum = 'ONAYLANDI', islem_id = ? WHERE id = ?",
+                            (sonuc.islem_id, b["id"]))
+        return sonuc
+
+    # Süresi dolmuş işlem de iptal edilebilir; böylece listede açıkça iptal görünür.
+    def _bekleyen_iptal(self, zaman: int, veri: dict) -> None:
+        b = self._bekleyen(veri)
+        with self.db:
+            self.db.execute("UPDATE bekleyen_islemler SET durum = 'IPTAL' WHERE id = ?", (b["id"],))
 
     def _kart_harcamasi(self, zaman: int, veri: dict) -> IslemSonucu:
         kart = self.db.execute("SELECT hesap_id FROM kartlar WHERE id = ? AND musteri_id = ?",

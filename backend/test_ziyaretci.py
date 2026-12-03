@@ -619,6 +619,96 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.sim = yeniden
 
 
+    # Vadeli hesap vadesinde faiz ve stopajla kapanır, bozulan hesap faiz almaz.
+    def test_vadeli_mevduat(self):
+        secenekler = self._al("/api/ben/vadeli")["secenekler"]
+        self.assertEqual([s["vade_gun"] for s in secenekler], [32, 92, 181, 365])
+        self._gonder("/api/ben/vadeli", {"tutar_kurus": 500 * TL, "vade_gun": 32}, 422)
+        self._gonder("/api/ben/vadeli", {"tutar_kurus": 2_000 * TL, "vade_gun": 33}, 422)
+        self._gonder("/api/ben/vadeli", {"tutar_kurus": 900_000 * TL, "vade_gun": 32}, 422)
+        once = self._bakiye(self.vadesiz["id"])
+        vadeli = self._gonder("/api/ben/vadeli", {"tutar_kurus": 10_000 * TL, "vade_gun": 32}, 201)["hesap_id"]
+        bozulacak = self._gonder("/api/ben/vadeli", {"tutar_kurus": 2_000 * TL, "vade_gun": 92}, 201)["hesap_id"]
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once - 12_000 * TL)
+        acik = {h["hesap_id"]: h for h in self._al("/api/ben/vadeli")["hesaplar"]}
+        # 10.000 TL * %38 * 32 / 365 = 333,15 TL brüt; %17,5 stopaj 58,30 TL
+        self.assertEqual((acik[vadeli]["brut_faiz_kurus"], acik[vadeli]["stopaj_kurus"]), (33_315, 5_830))
+        self._gonder(f"/api/ben/vadeli/{bozulacak}/boz")
+        self._gonder(f"/api/ben/vadeli/{bozulacak}/boz", None, 422)
+        self.assertEqual(self._bakiye(bozulacak), 0)
+        gelen_diger = lambda: self.sim.db.execute(  # noqa: E731
+            "SELECT COALESCE(SUM(k.tutar_kurus), 0) FROM kayitlar k JOIN islemler i ON i.id = k.islem_id"
+            " WHERE k.hesap_id = ? AND i.tur NOT IN ('VADELI')", (self.vadesiz["id"],)).fetchone()[0]
+        ara = self._bakiye(self.vadesiz["id"]) - gelen_diger()
+        self.saat.zaman += 33 * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+        self.assertEqual(self._bakiye(vadeli), 0)
+        self.assertEqual(self._bakiye(self.vadesiz["id"]) - gelen_diger() - ara, 10_000 * TL + 33_315 - 5_830)
+        durumlar = {h["hesap_id"]: h["durum"] for h in self._al("/api/ben/vadeli")["hesaplar"]}
+        self.assertEqual(durumlar, {vadeli: "KAPANDI", bozulacak: "BOZULDU"})
+        self.assertTrue(any("vadesi doldu" in b["mesaj"] for b in self._al("/api/ben/bildirimler")))
+
+    # Kumbara ayın ilk günü geçen ayın ortalama bakiyesi üzerinden faiz alır; vadeli hesap yeniden
+    # açılışta aynı sonuçla kurulur.
+    def test_kumbara_faizi_ve_yeniden_acilis(self):
+        self._gonder("/api/ben/kumbara/aktar", {"yon": "YATIR", "tutar_kurus": 5_000 * TL})
+        kumbara = self._al("/api/ben")["kumbara"]
+        self.assertEqual(kumbara["yillik_faiz_onbinde"], 3_000)
+        self._gonder("/api/ben/vadeli", {"tutar_kurus": 3_000 * TL, "vade_gun": 32}, 201)
+        self.saat.zaman += 70 * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+        faizler = self.sim.db.execute(
+            "SELECT tutar_kurus FROM islemler WHERE alan_hesap_id = ? AND tur = 'FAIZ' ORDER BY zaman",
+            (kumbara["hesap_id"],)).fetchall()
+        self.assertGreaterEqual(len(faizler), 2)
+        # Tam ay boyunca duran 5.000 TL ve ilk ayın net faizi: (5.000 TL + net faiz) * %30 * gün / 365
+        ilk_net = faizler[0][0] - faizler[0][0] * 1_750 // 10_000
+        self.assertIn(faizler[1][0], [(5_000 * TL + ilk_net) * 3_000 * g // (10_000 * 365) for g in (30, 31)])
+        once = _ozet(self.sim.db), self.sim.db.execute("SELECT * FROM vadeli_hesaplar").fetchall()
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), yeniden.db.execute("SELECT * FROM vadeli_hesaplar").fetchall()), once)
+        self.sim = yeniden
+
+
+    # Sanal kart yalnız internette geçer, dondurulamaz, silinince yenisi alınabilir.
+    def test_sanal_kart(self):
+        kart_id = self._gonder("/api/ben/sanal-kart", None, 201)["kart_id"]
+        self._gonder("/api/ben/sanal-kart", None, 422)
+        e_ticaret = self._al("/api/is-yerleri?kategori=E_TICARET")[0]
+        harca = lambda yer, tutar: self._gonder("/api/ben/kart-harcama", {  # noqa: E731
+            "kart_id": kart_id, "is_yeri_id": yer["id"], "tutar_kurus": tutar})
+        self.assertEqual(harca(e_ticaret, 150 * TL)["karar"], "ONAY")
+        sonuc = harca(self.market, 50 * TL)
+        self.assertEqual((sonuc["karar"], sonuc["kural_sonuclari"][0]["kural"]), ("RET", "SANAL_KART_FIZIKSEL"))
+        self.assertEqual(harca(e_ticaret, 2_000 * TL)["karar"], "RET")
+        self._gonder(f"/api/ben/kartlar/{kart_id}/durum", {"durum": "BLOKE"}, 422)
+        self._gonder(f"/api/ben/kartlar/{kart_id}/ayar", {"gunluk_limit_kurus": 5_000 * TL}, 204)
+        self.assertEqual(harca(e_ticaret, 2_000 * TL)["karar"], "ONAY")
+        self._gonder(f"/api/ben/sanal-kart/{kart_id}/sil", None, 204)
+        self.assertEqual(harca(e_ticaret, 10 * TL)["karar"], "RET")
+        yeni = self._gonder("/api/ben/sanal-kart", None, 201)["kart_id"]
+        self.assertNotEqual(yeni, kart_id)
+
+    # Bütçe %80'de ve aşılınca bir kez uyarır, harcamayı engellemez.
+    def test_kategori_butcesi(self):
+        self._gonder("/api/ben/butce", {"kategori": "FATURA", "limit_kurus": 100 * TL}, 422)
+        self._gonder("/api/ben/butce", {"kategori": "MARKET", "limit_kurus": 1_000 * TL}, 204)
+        harca = lambda tutar: self._gonder("/api/ben/kart-harcama", {  # noqa: E731
+            "kart_id": self.banka_karti["id"], "is_yeri_id": self.market["id"], "tutar_kurus": tutar})
+        uyarilar = lambda: [b["mesaj"] for b in self._al("/api/ben/bildirimler") if "bütçe" in b["mesaj"]]  # noqa: E731
+        harca(700 * TL)
+        self.assertEqual(uyarilar(), [])
+        harca(150 * TL)
+        harca(50 * TL)
+        self.assertEqual(len(uyarilar()), 1)
+        self.assertEqual(harca(200 * TL)["karar"], "ONAY")
+        self.assertTrue(any("aştınız" in u for u in uyarilar()))
+        self.assertEqual(self._al("/api/ben")["butceler"],
+                         [{"kategori": "MARKET", "limit_kurus": 1_000 * TL, "harcanan_kurus": 1_100 * TL}])
+        self._gonder("/api/ben/butce", {"kategori": "MARKET"}, 204)
+        self.assertEqual(self._al("/api/ben")["butceler"], [])
+
+
 @unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "TEST_DATABASE_URL tanımlı değil")
 class PostgresGunlukTestleri(unittest.TestCase):
     """Yalnızca bir test veritabanı adresi verilirse çalışır. Tabloyu kullanmadan önce boşaltır."""

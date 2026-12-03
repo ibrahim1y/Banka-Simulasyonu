@@ -18,6 +18,12 @@ import Kumbara from './hesabim/Kumbara.jsx';
 import ParaIste from './hesabim/ParaIste.jsx';
 // Düzenli ödeme ve otomatik fatura talimatları kartı Hesabım sayfasına eklenir.
 import DuzenliOdemeler from './hesabim/DuzenliOdemeler.jsx';
+// Vadeli mevduat kartı Hesabım sayfasına eklenir.
+import VadeliMevduat from './hesabim/VadeliMevduat.jsx';
+// Kredi hesaplayıcı kartı Hesabım sayfasına eklenir.
+import KrediHesaplayici from './hesabim/KrediHesaplayici.jsx';
+// Aylık kategori bütçesi kartı Hesabım sayfasına eklenir.
+import Butceler from './hesabim/Butceler.jsx';
 
 const SAYFA = 30;
 // Simülasyondaki diğer müşteriler zaman zaman para gönderdiği için sayfa arada bir yenilenir.
@@ -25,6 +31,7 @@ const YENILEME_ARALIGI_MS = 15_000;
 
 // Harcama analizi de sayfayla birlikte yenilenir.
 // Para istekleri ve düzenli ödeme talimatları da sayfayla birlikte getirilir.
+// Vadeli mevduat seçenekleri ve hesapları da sayfayla birlikte getirilir.
 const getir = () =>
   Promise.all([
     apiAl('/api/ben'),
@@ -32,6 +39,7 @@ const getir = () =>
     apiAl('/api/ben/harcama-analizi'),
     apiAl('/api/ben/istekler'),
     apiAl('/api/ben/talimatlar'),
+    apiAl('/api/ben/vadeli'),
   ]);
 
 // Bakiyenin altındaki hızlı işlemler. İlk üçü aşağıdaki formun ilgili sekmesini açar.
@@ -61,6 +69,8 @@ export default function Hesabim() {
   const [istekler, setIstekler] = useState(null);
   // Yürürlükteki düzenli ödeme talimatları listesi.
   const [talimatlar, setTalimatlar] = useState([]);
+  // Vadeli mevduat seçenekleri ve hesap listesi durumu.
+  const [vadeli, setVadeli] = useState(null);
   const [sonaGelindi, setSonaGelindi] = useState(false);
   const [eskilerYukleniyor, setEskilerYukleniyor] = useState(false);
   const [hata, setHata] = useState(null);
@@ -70,11 +80,13 @@ export default function Hesabim() {
   const formlar = useRef(null);
 
   // Para istekleri ve talimatları yenileme yanıtıyla güncellenir.
-  const uygula = useCallback(([yeniBen, ilkSayfa, yeniAnaliz, yeniIstekler, yeniTalimatlar]) => {
+  // Vadeli mevduat verisi de yenileme yanıtıyla güncellenir.
+  const uygula = useCallback(([yeniBen, ilkSayfa, yeniAnaliz, yeniIstekler, yeniTalimatlar, yeniVadeli]) => {
     setBen(yeniBen);
     setAnaliz(yeniAnaliz);
     setIstekler(yeniIstekler);
     setTalimatlar(yeniTalimatlar);
+    setVadeli(yeniVadeli);
     setHareketler((onceki) => yenileriBasaEkle(onceki, ilkSayfa));
     if (ilkSayfa.length < SAYFA) setSonaGelindi(true);
     setHata(null);
@@ -150,6 +162,8 @@ export default function Hesabim() {
     // Müşteri unutulduğunda istek ve talimat listeleri temizlenir.
     setIstekler(null);
     setTalimatlar([]);
+    // Müşteri unutulduğunda vadeli mevduat verisi temizlenir.
+    setVadeli(null);
   };
 
   if (!anahtar) return <HosGeldin olustur={olustur} bekliyor={olusturuluyor} hata={hata} not={not} />;
@@ -195,10 +209,16 @@ export default function Hesabim() {
           <div ref={formlar}>
             <IslemFormlari ben={ben} yenile={yenile} sekme={sekme} setSekme={setSekme} />
           </div>
+          {/* Vadeli mevduat açma, canlı getiri önizleme ve hesap bozma kartı. */}
+          <VadeliMevduat vadeli={vadeli} vadesiz={vadesiz} yenile={yenile} />
           {/* Para isteme, hesap bölüştürme ve istek yanıtlama kartı. */}
           <ParaIste ben={ben} istekler={istekler} yenile={yenile} />
           {/* Düzenli havale ve otomatik fatura talimatları kartı. */}
           <DuzenliOdemeler ben={ben} talimatlar={talimatlar} yenile={yenile} />
+          {/* KKDF ve BSMV dahil tüketici kredisi hesaplayıcı kartı. */}
+          <KrediHesaplayici />
+          {/* Aylık kart harcaması kategori bütçeleri ve ilerleme çubukları kartı. */}
+          <Butceler butceler={ben.butceler} yenile={yenile} />
           <HarcamaAnalizi analiz={analiz} />
           <Hareketler
             hareketler={hareketler}

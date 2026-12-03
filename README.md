@@ -16,11 +16,15 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 - Ad, e-posta veya şifre istenmeden açılan kurgusal müşteri. İçinde 25.000 TL bakiyeli vadesiz hesap, banka kartı ve kredi kartı bulunur.
 - Tanıdıklara veya hesap numarasıyla başka müşterilere havale.
 - Takma ad (kolay adres): vadesiz hesaba `@takmaad` tanımlama, değiştirme, kaldırma ve `@takmaad` ile maskeli alıcı önizlemeli havale.
-- Kumbara: para üstünü otomatik biriktirme (banka kartı harcamaları bir sonraki 10 TL'ye yuvarlanır), birikim hedefi ve ilerleme takibi, kumbaraya para yatırma ve çekme.
+- Kumbara: para üstünü otomatik biriktirme (banka kartı harcamaları bir sonraki 10 TL'ye yuvarlanır), birikim hedefi ve ilerleme takibi, kumbaraya para yatırma ve çekme, yıllık faiz bilgisi ve aylık tahmini net faiz gösterimi.
+- Vadeli mevduat: 32, 92, 181 veya 365 gün vadeli hesap açma, brüt faiz, stopaj, net faiz ve vade sonu tutarı canlı hesaplama, açık hesapları takip etme ve vadeden önce bozma.
+- Kredi hesaplayıcı: tutar, vade (3–36 ay) ve aylık akdi faize göre %15 KKDF ve %15 BSMV dahil aylık taksit, toplam geri ödeme ve açılır ödeme planı tablosu (yalnızca hesaplayıcıdır, kredi kullandırılmaz).
 - Para iste ve bölüştür: tanıdıklardan veya başka hesaplardan tek seferde para isteme, hesabı kişi başı eşit bölüştürme, gelen istekleri ödeme veya reddetme, giden istekleri geri alma.
 - Düzenli ödemeler: ayın seçilen gününde (1–28) otomatik çalışan düzenli havale ve fatura ödeme talimatları.
 - Kurgusal iş yerlerinde kartla ödeme ve kredi kartı borcu ödemesi.
 - Kartı kullanıma kapatıp yeniden açma, internet alışverişine kapatma ve günlük limitini banka üst sınırına kadar kendin belirleme.
+- Sanal kart: kredi kartı limitine bağlı, yalnızca internet alışverişinde geçerli ayrı numaralı kart oluşturma, günlük limitini ayarlama ve istediğin an silip yenisini alma.
+- Kategori bütçeleri: fatura hariç harcama kategorileri için aylık kart harcaması limiti belirleme, ilerleme çubuğuyla takip etme, düzenleme ve kaldırma (%80 ve %100 eşiklerinde bildirim gelir, harcama engellenmez).
 - Harcama analizi: son aylarda gelen ve giden para, bu ayın harcamalarının kategorilere dağılımı ve geçen ayın aynı dönemiyle karşılaştırma. Kart borcu ödemesi ve yatırım aktarımı gibi kendi hesapların arasındaki hareketler sayılmaz.
 - Bakiye gizleme: tek dokunuşla bakiye, borç ve harcama tutarlarının yerine nokta gösterilir.
 - Hesap hareketleri ve bildirimler. Sonuç kutusu, işlemin hangi kurala takıldığını anlatır.
@@ -48,6 +52,7 @@ istek → geçerlilik denetimi → uygunluk kuralları → karar (ONAY / UYARI /
 | Süresi dolmuş kart | RET | Son kullanma ayı geçmişse |
 | Kart günlük limiti | RET | Kartın o günkü harcamaları limiti aşacaksa |
 | Kart internete kapalı | RET | Müşteri kartı internet alışverişine kapattıysa ve harcama e-ticaret iş yerindeyse |
+| Sanal kart fiziksel iş yerinde | RET | Sanal kartla e-ticaret dışındaki fiziksel bir iş yerinde ödeme denenirse |
 | Havale günlük limiti | RET | Hesabın o günkü havaleleri 50.000 TL'yi aşacaksa |
 | Aktarım işlem limiti | RET | Yatırım platformuyla tek aktarım 300.000 TL'yi aşıyorsa |
 | Aktarım günlük limiti | RET | O günkü gönderimler ya da çekimler 300.000 TL'yi aşacaksa |

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { apiGonder } from '../../api.js';
-import { HataKutusu, Kutu, girdiSinifi } from '../../bilesenler/ortak.jsx';
+// Sanal kart dahil kart türü etiketleri ortak sözlükten alınır.
+import { KART_TURLERI, etiket } from '../../bicim.js';
+import { HataKutusu, Kutu, birincilDugme, girdiSinifi } from '../../bilesenler/ortak.jsx';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
 
 const buAy = () => {
@@ -31,22 +33,25 @@ function KartAyarlari({ kart, aralik, kaydet, bekliyor }) {
 
   return (
     <div className="mt-2 space-y-3 rounded-2xl bg-slate-50 p-4 text-sm dark:bg-slate-800/50">
-      <div className="flex items-center justify-between gap-3">
-        <span id={`internet-${kart.id}`}>İnternet alışverişi</span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={internetAcik}
-          aria-labelledby={`internet-${kart.id}`}
-          disabled={bekliyor}
-          onClick={() => kaydet(kart, { internet_izni: !internetAcik })}
-          className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-50 ${internetAcik ? 'bg-teal-700 dark:bg-teal-600' : 'bg-slate-300 dark:bg-slate-600'}`}
-        >
-          <span
-            className={`absolute top-1 left-1 size-5 rounded-full bg-white transition-transform ${internetAcik ? 'translate-x-5' : ''}`}
-          />
-        </button>
-      </div>
+      {/* Sanal kart yalnızca internette geçerli olduğu için internet izni anahtarı gösterilmez. */}
+      {kart.tur !== 'SANAL' && (
+        <div className="flex items-center justify-between gap-3">
+          <span id={`internet-${kart.id}`}>İnternet alışverişi</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={internetAcik}
+            aria-labelledby={`internet-${kart.id}`}
+            disabled={bekliyor}
+            onClick={() => kaydet(kart, { internet_izni: !internetAcik })}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-50 ${internetAcik ? 'bg-teal-700 dark:bg-teal-600' : 'bg-slate-300 dark:bg-slate-600'}`}
+          >
+            <span
+              className={`absolute top-1 left-1 size-5 rounded-full bg-white transition-transform ${internetAcik ? 'translate-x-5' : ''}`}
+            />
+          </button>
+        </div>
+      )}
       {limitAcik ? (
         <form onSubmit={limitiKaydet} className="space-y-2">
           <label className="block" htmlFor={`limit-${kart.id}`}>
@@ -138,6 +143,41 @@ export default function Kartlarim({ kartlar, limitAraligi, yenile }) {
     }
   };
 
+  // Kredi kartına bağlı yeni sanal kart oluşturur ve kart listesini yeniler.
+  const sanalKartOlustur = async () => {
+    setBekleyen('sanal-olustur');
+    setHata(null);
+    try {
+      await apiGonder('/api/ben/sanal-kart');
+      await yenile();
+    } catch (e) {
+      setHata(e.message);
+    } finally {
+      setBekleyen(null);
+    }
+  };
+
+  // Kullanıcıdan onay aldıktan sonra sanal kartı kalıcı olarak siler.
+  const sanalKartSil = async (kart) => {
+    if (!window.confirm('Bu sanal kart silinecek ve bir daha kullanılamayacak. İstersen daha sonra yenisini oluşturabilirsin. Devam edilsin mi?')) {
+      return;
+    }
+    setBekleyen(kart.id);
+    setHata(null);
+    try {
+      await apiGonder(`/api/ben/sanal-kart/${kart.id}/sil`);
+      await yenile();
+    } catch (e) {
+      setHata(e.message);
+    } finally {
+      setBekleyen(null);
+    }
+  };
+
+  // Silinmiş (BLOKE) sanal kartlar listeden gizlenir; aktif sanal kart varlığı izlenir.
+  const gorunenKartlar = kartlar.filter((k) => !(k.tur === 'SANAL' && k.durum === 'BLOKE'));
+  const aktifSanalKart = kartlar.some((k) => k.tur === 'SANAL' && k.durum === 'AKTIF');
+
   return (
     <Kutu baslik="Kartlarım">
       {hata && (
@@ -146,16 +186,29 @@ export default function Kartlarim({ kartlar, limitAraligi, yenile }) {
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
-        {kartlar.map((kart) => {
+        {gorunenKartlar.map((kart) => {
           const suresiDolmus = kart.son_kullanma < buAy();
           const [yil, ay] = kart.son_kullanma.split('-');
+          // Sanal kart için ayırt edici koyu çivit tonu seçilir.
+          const kartRengi =
+            kart.tur === 'SANAL'
+              ? 'bg-indigo-700 dark:bg-indigo-800'
+              : kart.tur === 'KREDI'
+                ? 'bg-slate-900 dark:bg-slate-700'
+                : 'bg-teal-700';
           return (
             <div key={kart.id}>
               <div
-                className={`rounded-3xl p-6 text-white ${kart.tur === 'KREDI' ? 'bg-slate-900 dark:bg-slate-700' : 'bg-teal-700'} ${kart.durum === 'BLOKE' || suresiDolmus ? 'opacity-60' : ''}`}
+                className={`rounded-3xl p-6 text-white ${kartRengi} ${kart.durum === 'BLOKE' || suresiDolmus ? 'opacity-60' : ''}`}
               >
-                <div className="flex items-center justify-between text-sm">
-                  <span>{kart.tur === 'KREDI' ? 'Kredi kartı' : 'Banka kartı'}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  {/* Kart türü adı ve sanal kart için ayırt edici rozet gösterilir. */}
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>{etiket(KART_TURLERI, kart.tur)}</span>
+                    {kart.tur === 'SANAL' && (
+                      <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-semibold">Yalnızca internet</span>
+                    )}
+                  </span>
                   <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs">Kurgusal</span>
                 </div>
                 <p className="mt-8 font-baslik text-xl tracking-wider sm:text-2xl">{kart.numara}</p>
@@ -171,20 +224,31 @@ export default function Kartlarim({ kartlar, limitAraligi, yenile }) {
                     <p className="tabular-nums">{kurusuBicimle(kart.gunluk_limit_kurus)}</p>
                   </div>
                 </div>
-                <div className="mt-3 flex items-center justify-between">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold">
                     {suresiDolmus ? 'Süresi dolmuş' : kart.durum === 'BLOKE' ? 'Kullanıma kapalı' : 'Kullanıma açık'}
                   </span>
-                  {!suresiDolmus && (
-                    <button
-                      type="button"
-                      onClick={() => durumDegistir(kart)}
-                      disabled={bekleyen === kart.id}
-                      className="min-h-11 rounded-full bg-white px-5 text-sm font-semibold text-slate-900 hover:bg-slate-100 disabled:opacity-50"
-                    >
-                      {kart.durum === 'AKTIF' ? 'Kartı kapat' : 'Kartı aç'}
-                    </button>
-                  )}
+                  {/* Sanal kart dondurulamadığı için kapat/aç yerine silme düğmesi sunulur. */}
+                  {!suresiDolmus &&
+                    (kart.tur === 'SANAL' ? (
+                      <button
+                        type="button"
+                        onClick={() => sanalKartSil(kart)}
+                        disabled={bekleyen !== null}
+                        className="min-h-11 rounded-full bg-white px-5 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        {bekleyen === kart.id ? 'Siliniyor…' : 'Sil'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => durumDegistir(kart)}
+                        disabled={bekleyen === kart.id}
+                        className="min-h-11 rounded-full bg-white px-5 text-sm font-semibold text-slate-900 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        {kart.durum === 'AKTIF' ? 'Kartı kapat' : 'Kartı aç'}
+                      </button>
+                    ))}
                 </div>
               </div>
               {!suresiDolmus && <KartAyarlari kart={kart} aralik={limitAraligi} kaydet={ayarKaydet} bekliyor={bekleyen !== null} />}
@@ -192,6 +256,22 @@ export default function Kartlarim({ kartlar, limitAraligi, yenile }) {
           );
         })}
       </div>
+      {/* Aktif sanal kart yoksa kısa açıklama ve oluşturma düğmesi gösterilir. */}
+      {!aktifSanalKart && (
+        <div className="mt-4 space-y-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm dark:border-slate-700 dark:bg-slate-800/50">
+          <p className="text-slate-600 dark:text-slate-300">
+            İnternet alışverişi için ayrı numaralı kart; kredi kartı limitini kullanır, istediğin an silip yenisini alabilirsin.
+          </p>
+          <button
+            type="button"
+            onClick={sanalKartOlustur}
+            disabled={bekleyen !== null}
+            className={birincilDugme}
+          >
+            {bekleyen === 'sanal-olustur' ? 'Oluşturuluyor…' : 'Sanal kart oluştur'}
+          </button>
+        </div>
+      )}
     </Kutu>
   );
 }

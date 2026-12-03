@@ -17,7 +17,7 @@ import sqlite3
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -154,7 +154,9 @@ def _kurus(tl: float) -> int:
 # ---------------------------------------------------------------------------
 
 # Kumbara hesapları 4000 önekini alır.
-HESAP_ONEKLERI = {"VADESIZ": 1000, "KREDI_KARTI": 2000, "IS_YERI": 3000, "SISTEM": 9000, "BIRIKIM": 4000}
+HESAP_ONEKLERI = {"VADESIZ": 1000, "KREDI_KARTI": 2000, "IS_YERI": 3000, "SISTEM": 9000, "BIRIKIM": 4000,
+                  # Vadeli hesaplar 5000 önekini alır.
+                  "VADELI": 5000}
 
 
 def hesap_numarasi(db: sqlite3.Connection, tur: str) -> str:
@@ -606,6 +608,19 @@ class Planlayici:
             sahip, sayac = TALIMAT_SIRA_ARALIGI + talimat["id"], 0
             ekle(TALIMAT_SAATI * SAAT + talimat["id"] % 600, "TALIMAT", talimat["musteri_id"], talimat["id"])
 
+        # Vadesi bu gün dolan vadeli hesaplar tam vade anında kapanır.
+        for v in self.db.execute("SELECT hesap_id, musteri_id, vade_sonu FROM vadeli_hesaplar WHERE durum = 'ACIK'"
+                                 " AND vade_sonu >= ? AND vade_sonu < ? ORDER BY hesap_id",
+                                 (gun_baslangici, gun_baslangici + GUN)).fetchall():
+            sahip, sayac = VADELI_SIRA_ARALIGI + v["hesap_id"], 0
+            ekle(v["vade_sonu"] - gun_baslangici, "VADE", v["musteri_id"], v["hesap_id"])
+
+        # Ayın ilk günü kumbaralara geçen ayın ortalama gün sonu bakiyesi üzerinden faiz işlenir.
+        if yerel.day == 1:
+            for k in self.db.execute("SELECT musteri_id, hesap_id FROM kumbaralar ORDER BY musteri_id").fetchall():
+                sahip, sayac = KUMBARA_FAIZ_SIRA_ARALIGI + k["musteri_id"], 0
+                ekle(10 * 60, "KUMBARA_FAIZ", k["musteri_id"], k["hesap_id"])
+
         olaylar.sort(key=lambda o: o.anahtar)
         return olaylar
 
@@ -620,6 +635,59 @@ ISTEK_SIRA_ARALIGI = 1_000_000
 TALIMAT_SIRA_ARALIGI = 2_000_000
 # Talimatların çalıştığı saat (İstanbul saatiyle).
 TALIMAT_SAATI = 9
+
+
+# Faiz ödemesinin kaynağı ve kesilen stopajın gittiği sistem hesapları; ilk kullanımda açılır.
+FAIZ_HESABI = "Faiz Giderleri"
+STOPAJ_HESABI = "Vergi Dairesi (Stopaj)"
+VADELI_SIRA_ARALIGI = 3_000_000
+KUMBARA_FAIZ_SIRA_ARALIGI = 4_000_000
+# Kumbaranın kurgusal yıllık faizi (on binde bir) ve vadesiz sayıldığı için uygulanan stopaj.
+KUMBARA_FAIZI_ONBINDE = 3_000
+KUMBARA_STOPAJI_ONBINDE = 1_750
+
+
+def acik_sistem_hesabi(db: sqlite3.Connection, ad: str, zaman: int) -> int:
+    satir = db.execute("SELECT id FROM hesaplar WHERE tur = 'SISTEM' AND ad = ?", (ad,)).fetchone()
+    if satir is not None:
+        return satir[0]
+    with db:
+        return hesap_ac(db, "SISTEM", ad, "SISTEM", zaman)
+
+
+# Brüt faiz bankacılıktaki gibi yılı 365 gün sayarak, kuruşun altı atılarak hesaplanır.
+def faiz_hesapla(anapara_kurus: int, yillik_onbinde: int, gun: int, stopaj_onbinde: int) -> tuple[int, int]:
+    brut = anapara_kurus * yillik_onbinde * gun // (10_000 * 365)
+    return brut, brut * stopaj_onbinde // 10_000
+
+
+# Brüt faizi hesaba yatırır ve stopajı keser. Faiz sıfırsa işlem açılmaz. (brüt, stopaj) döner.
+def faiz_ode(motor: IslemMotoru, db: sqlite3.Connection, zaman: int, hesap_id: int, musteri_id: int, brut: int,
+             stopaj: int, aciklama: str) -> tuple[int, int]:
+    if brut <= 0:
+        return 0, 0
+    motor.isle(IslemIstegi(zaman, "FAIZ", "SIMULASYON", acik_sistem_hesabi(db, FAIZ_HESABI, zaman), hesap_id, brut,
+                           aciklama))
+    if stopaj > 0:
+        motor.isle(IslemIstegi(zaman, "STOPAJ", "SIMULASYON", hesap_id, acik_sistem_hesabi(db, STOPAJ_HESABI, zaman),
+                               stopaj, f"{aciklama} stopajı"))
+    return brut, stopaj
+
+
+# Hesabın verilen aralıktaki her günün sonundaki bakiyesinin ortalaması. Bakiye, sonraki kayıtlar
+# şimdiki bakiyeden geri çıkarılarak bulunur.
+def ortalama_gun_sonu_bakiyesi(db: sqlite3.Connection, hesap_id: int, bas: int, bit: int) -> int:
+    bakiye = db.execute("SELECT bakiye_kurus FROM hesaplar WHERE id = ?", (hesap_id,)).fetchone()[0]
+    kayitlar = db.execute("SELECT i.zaman, k.tutar_kurus FROM kayitlar k JOIN islemler i ON i.id = k.islem_id"
+                          " WHERE k.hesap_id = ? AND i.zaman >= ? ORDER BY i.zaman DESC", (hesap_id, bas)).fetchall()
+    gunler = [bas + (g + 1) * GUN - 1 for g in range((bit - bas) // GUN)]
+    toplam, j = 0, 0
+    for gun_sonu in reversed(gunler):
+        while j < len(kayitlar) and kayitlar[j]["zaman"] > gun_sonu:
+            bakiye -= kayitlar[j]["tutar_kurus"]
+            j += 1
+        toplam += bakiye
+    return toplam // len(gunler) if gunler else 0
 
 
 # Fatura talimatının o ayki tutarı. Her talimatın kendi ortalaması vardır, aydan aya biraz değişir.
@@ -728,7 +796,26 @@ class Uygulayici:
             return None
         if olay.tur == "TALIMAT":
             return self._talimat(olay)
+        if olay.tur == "VADE":
+            return vadeli_kapat(self.motor, self.db, olay.zaman, olay.veri[0], bozuldu=False)
+        if olay.tur == "KUMBARA_FAIZ":
+            return self._kumbara_faizi(olay)
         raise ValueError(f"Bilinmeyen olay türü: {olay.tur}")
+
+    # Geçen ayın ortalama gün sonu bakiyesine aylık faiz. Açılmadan önceki günlerde bakiye sıfır sayılır.
+    def _kumbara_faizi(self, olay: PlanliOlay) -> None:
+        (hesap_id,) = olay.veri
+        bu_ay = istanbul_saati(olay.zaman).replace(hour=0, minute=0, second=0, microsecond=0)
+        gecen_ay = (bu_ay - timedelta(days=1)).replace(day=1)
+        bas, bit = int(gecen_ay.timestamp()), int(bu_ay.timestamp())
+        brut, stopaj = faiz_hesapla(ortalama_gun_sonu_bakiyesi(self.db, hesap_id, bas, bit), KUMBARA_FAIZI_ONBINDE,
+                                    round((bit - bas) / GUN), KUMBARA_STOPAJI_ONBINDE)
+        brut, stopaj = faiz_ode(self.motor, self.db, olay.zaman, hesap_id, olay.musteri_id, brut, stopaj, "Kumbara faizi")
+        if brut:
+            with self.db:
+                self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                                (olay.musteri_id, olay.zaman, f"Kumbaranıza {kurus_bicimle(brut - stopaj)} net faiz işlendi "
+                                                              f"(brüt {kurus_bicimle(brut)}, stopaj {kurus_bicimle(stopaj)})."))
 
     # Talimatı çalıştırır ve sonucu müşteriye bildirir. Kaldırılmış talimat çalışmaz.
     def _talimat(self, olay: PlanliOlay) -> IslemSonucu | None:
@@ -807,6 +894,32 @@ def istegi_reddet(db: sqlite3.Connection, istek, zaman: int) -> None:
         db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
                    (istek["isteyen_musteri_id"], zaman,
                     f"{kurus_bicimle(istek['tutar_kurus'])} tutarındaki para isteğiniz reddedildi."))
+
+
+
+# Vadeli hesabı kapatır. Vadesinde kapanırsa faiz ödenir ve stopaj kesilir; bozulursa faiz ödenmez.
+# Hesaptaki bütün para vadesiz hesaba döner.
+def vadeli_kapat(motor: IslemMotoru, db: sqlite3.Connection, zaman: int, hesap_id: int, bozuldu: bool) -> IslemSonucu | None:
+    v = db.execute("SELECT * FROM vadeli_hesaplar WHERE hesap_id = ?", (hesap_id,)).fetchone()
+    if v is None or v["durum"] != "ACIK":
+        return None
+    brut = stopaj = 0
+    if not bozuldu:
+        brut, stopaj = faiz_hesapla(v["anapara_kurus"], v["yillik_faiz_onbinde"], v["vade_gun"], v["stopaj_onbinde"])
+        brut, stopaj = faiz_ode(motor, db, zaman, hesap_id, v["musteri_id"], brut, stopaj, "Vadeli hesap faizi")
+    vadesiz = db.execute("SELECT id FROM hesaplar WHERE musteri_id = ? AND tur = 'VADESIZ'", (v["musteri_id"],)).fetchone()[0]
+    bakiye = db.execute("SELECT bakiye_kurus FROM hesaplar WHERE id = ?", (hesap_id,)).fetchone()[0]
+    sonuc = motor.isle(IslemIstegi(zaman, "VADELI", "SIMULASYON", hesap_id, vadesiz, bakiye,
+                                   "Vadeli hesap bozuldu" if bozuldu else "Vadeli hesap vadesi doldu"))
+    with db:
+        db.execute("UPDATE vadeli_hesaplar SET durum = ?, brut_faiz_kurus = ?, stopaj_kurus = ?, kapanis = ? WHERE hesap_id = ?",
+                   ("BOZULDU" if bozuldu else "KAPANDI", brut, stopaj, zaman, hesap_id))
+        mesaj = (f"Vadeli hesabınız bozuldu, {kurus_bicimle(bakiye)} faizsiz olarak vadesiz hesabınıza döndü." if bozuldu
+                 else f"Vadeli hesabınızın vadesi doldu: {kurus_bicimle(bakiye)} vadesiz hesabınıza geçti "
+                      f"(net faiz {kurus_bicimle(brut - stopaj)}, stopaj {kurus_bicimle(stopaj)}).")
+        db.execute("INSERT INTO bildirimler (musteri_id, islem_id, zaman, mesaj) VALUES (?, ?, ?, ?)",
+                   (v["musteri_id"], sonuc.islem_id, zaman, mesaj))
+    return sonuc
 
 
 # ---------------------------------------------------------------------------

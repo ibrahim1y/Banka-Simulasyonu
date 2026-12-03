@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiAl, apiGonder } from '../../api.js';
-import { KATEGORILER, kullanilabilir } from '../../bicim.js';
+// Kart harcama formunda sanal kart dahil kart türlerini etiketlemek için kullanılır.
+import { KART_TURLERI, KATEGORILER, etiket, kullanilabilir } from '../../bicim.js';
 import { birincilDugme, girdiSinifi, HataKutusu, Kutu, SonucKutusu } from '../../bilesenler/ortak.jsx';
 import { gizliBicimle, useGizli } from '../../gizli.js';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
@@ -168,8 +169,10 @@ function ParaGonder({ ben, yenile }) {
 }
 
 function KartlaOde({ ben, yenile }) {
-  const kartlar = ben.kartlar.filter((k) => k.durum === 'AKTIF' || k.durum === 'BLOKE');
+  // Silinmiş (BLOKE) sanal kartlar seçim listesinden gizlenir; aktif sanal kart seçilebilir.
+  const kartlar = ben.kartlar.filter((k) => (k.durum === 'AKTIF' || k.durum === 'BLOKE') && !(k.tur === 'SANAL' && k.durum === 'BLOKE'));
   const [kartId, setKartId] = useState(kartlar[0]?.id ?? '');
+  const seciliKartId = kartlar.some((k) => String(k.id) === String(kartId)) ? kartId : (kartlar[0]?.id ?? '');
   const [kategori, setKategori] = useState('MARKET');
   const [isYerleri, setIsYerleri] = useState({});
   const [isYeriId, setIsYeriId] = useState('');
@@ -200,7 +203,7 @@ function KartlaOde({ ben, yenile }) {
     const kurus = tutariKurusaCevir(tutar);
     if (kurus === null) return setHata('Geçerli bir tutar girin (ör. 250 veya 250,50).');
     if (!seciliYer) return setHata('Bir iş yeri seçin.');
-    if (await gonder('/api/ben/kart-harcama', { kart_id: Number(kartId), is_yeri_id: Number(seciliYer), tutar_kurus: kurus })) {
+    if (await gonder('/api/ben/kart-harcama', { kart_id: Number(seciliKartId), is_yeri_id: Number(seciliYer), tutar_kurus: kurus })) {
       setTutar('');
     }
   };
@@ -208,10 +211,10 @@ function KartlaOde({ ben, yenile }) {
   return (
     <form onSubmit={odemeyiBaslat} className="space-y-3">
       <Alan etiket="Kart">
-        <select value={kartId} onChange={(e) => setKartId(e.target.value)} className={girdiSinifi}>
+        <select value={seciliKartId} onChange={(e) => setKartId(e.target.value)} className={girdiSinifi}>
           {kartlar.map((k) => (
             <option key={k.id} value={k.id}>
-              {k.tur === 'KREDI' ? 'Kredi kartı' : 'Banka kartı'} {k.numara.slice(-4)}
+              {etiket(KART_TURLERI, k.tur)} {k.numara.slice(-4)}
               {k.durum === 'BLOKE' ? ' (kapalı)' : ''}
             </option>
           ))}

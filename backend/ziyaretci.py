@@ -14,10 +14,13 @@ import re
 import secrets
 
 from isimler import ERKEK_ADLARI, HAVALE_ACIKLAMALARI, KADIN_ADLARI, SEHIRLER, SOYADLARI
-from islem_motoru import GecersizIstek, IslemIstegi, IslemSonucu
+from islem_motoru import GUN, GecersizIstek, IslemIstegi, IslemSonucu
 from para import istanbul_saati, kurus_bicimle
+from sorgular import bu_ayki_kategori_harcamasi
+from veritabani import IS_YERI_KATEGORILERI
 from simulasyon import Simulasyon
-from uretici import _agirlikli, _ay_ekle, _rng, hesap_ac, istegi_ode, istegi_reddet, kart_ekle, sistem_hesabi
+from uretici import (_agirlikli, _ay_ekle, _rng, hesap_ac, istegi_ode, istegi_reddet, kart_ekle, sistem_hesabi,
+                     vadeli_kapat)
 
 ACILIS_BAKIYESI_KURUS = 25_000_00
 KREDI_LIMITI_KURUS = 20_000_00
@@ -30,7 +33,16 @@ EN_FAZLA_ZIYARETCI = 5_000
 YATIRIM_HESABI = "Yatırım Platformu"
 # Müşterinin kendi kartına koyabileceği günlük limitin aralığı. Üst sınırı banka belirler.
 KART_LIMIT_ALT_SINIRI_KURUS = 100_00
-KART_LIMIT_UST_SINIRLARI = {"BANKA": BANKA_KARTI_LIMITI_KURUS, "KREDI": KREDI_LIMITI_KURUS}
+KART_LIMIT_UST_SINIRLARI = {"BANKA": BANKA_KARTI_LIMITI_KURUS, "KREDI": KREDI_LIMITI_KURUS,
+                            # Sanal kartın günlük limiti kredi kartı limitini geçemez.
+                            "SANAL": KREDI_LIMITI_KURUS}
+# Sanal kart ilk açılışta bu günlük limitle gelir ve bir yıl geçerlidir.
+SANAL_KART_LIMITI_KURUS = 2_000_00
+SANAL_KART_AY = 12
+# Bütçe uyarı eşikleri (yüzde).
+BUTCE_ESIKLERI = (80, 100)
+KATEGORI_ADLARI = {"MARKET": "Market", "AKARYAKIT": "Akaryakıt", "RESTORAN": "Restoran", "GIYIM": "Giyim",
+                   "E_TICARET": "E-ticaret", "ULASIM": "Ulaşım", "EGLENCE": "Eğlence", "SAGLIK": "Sağlık"}
 # Takma ad kuralı: harfle başlar, 3-20 karakter, yalnız küçük ASCII harf, rakam, nokta ve alt çizgi.
 TAKMA_AD_DESENI = re.compile(r"^[a-z][a-z0-9._]{2,19}$")
 # Para üstü bir sonraki 10 TL'ye yuvarlanır.
@@ -43,6 +55,17 @@ EN_FAZLA_BEKLEYEN_ISTEK = 30
 # Düzenli ödeme talimatının sınırları.
 EN_FAZLA_TALIMAT = 10
 TALIMAT_EN_FAZLA_KURUS = 50_000_00
+# Kurgusal vadeli mevduat seçenekleri: vade (gün) -> yıllık brüt faiz (on binde bir).
+VADELI_SECENEKLERI = {32: 3_800, 92: 4_000, 181: 3_700, 365: 3_400}
+VADELI_EN_AZ_KURUS = 1_000_00
+EN_FAZLA_VADELI = 5
+
+
+# TL mevduatta vadeye göre stopaj: 6 aya kadar %17,5, 1 yıla kadar %15, daha uzunsa %10.
+def vadeli_stopaji(vade_gun: int) -> int:
+    return 1_750 if vade_gun <= 183 else 1_500 if vade_gun <= 366 else 1_000
+
+
 AKTARIM_KIMLIGI = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -85,6 +108,14 @@ class ZiyaretciServisi:
         # Düzenli ödeme talimatı verme ve kaldırma.
         sim.ziyaretci_olayi_tanimla("TALIMAT_EKLE", self._talimat_ekle)
         sim.ziyaretci_olayi_tanimla("TALIMAT_SIL", self._talimat_sil)
+        # Vadeli hesap açma ve vadesinden önce bozma.
+        sim.ziyaretci_olayi_tanimla("VADELI_AC", self._vadeli_ac)
+        sim.ziyaretci_olayi_tanimla("VADELI_BOZ", self._vadeli_boz)
+        # Sanal kart açma ve silme.
+        sim.ziyaretci_olayi_tanimla("SANAL_KART_AC", self._sanal_kart_ac)
+        sim.ziyaretci_olayi_tanimla("SANAL_KART_SIL", self._sanal_kart_sil)
+        # Kategori bütçesi belirleme ve kaldırma.
+        sim.ziyaretci_olayi_tanimla("BUTCE_AYARI", self._butce_ayari)
 
     @property
     def db(self):
@@ -184,6 +215,25 @@ class ZiyaretciServisi:
     def talimat_sil(self, musteri_id: int, talimat_id: int) -> None:
         self.sim.ziyaretci_olayi("TALIMAT_SIL", {"musteri_id": musteri_id, "talimat_id": talimat_id})
 
+    # Vadesizden vadeli hesap açar; açılan hesabın kimliği ve işlem sonucu döner.
+    def vadeli_ac(self, musteri_id: int, tutar_kurus: int, vade_gun: int) -> tuple[int, IslemSonucu]:
+        return self.sim.ziyaretci_olayi("VADELI_AC", {"musteri_id": musteri_id, "tutar_kurus": tutar_kurus,
+                                                      "vade_gun": vade_gun})
+
+    def vadeli_boz(self, musteri_id: int, hesap_id: int) -> IslemSonucu:
+        return self.sim.ziyaretci_olayi("VADELI_BOZ", {"musteri_id": musteri_id, "hesap_id": hesap_id})
+
+    # Kredi kartı hesabına bağlı yeni sanal kart açar; kartın kimliği döner.
+    def sanal_kart_ac(self, musteri_id: int) -> int:
+        return self.sim.ziyaretci_olayi("SANAL_KART_AC", {"musteri_id": musteri_id})
+
+    def sanal_kart_sil(self, musteri_id: int, kart_id: int) -> None:
+        self.sim.ziyaretci_olayi("SANAL_KART_SIL", {"musteri_id": musteri_id, "kart_id": kart_id})
+
+    # limit_kurus None ise kategorinin bütçesi kaldırılır.
+    def butce_ayari(self, musteri_id: int, kategori: str, limit_kurus: int | None) -> None:
+        self.sim.ziyaretci_olayi("BUTCE_AYARI", {"musteri_id": musteri_id, "kategori": kategori, "limit_kurus": limit_kurus})
+
     # ---------- olay uygulayıcıları (canlıda ve yeniden oynatmada aynı, kilit altında çalışır) ----------
 
     def _musteri_ac(self, zaman: int, veri: dict) -> int:
@@ -239,6 +289,9 @@ class ZiyaretciServisi:
         sonuc = self.sim.motor.isle(IslemIstegi(
             zaman, "KART_HARCAMA", "ZIYARETCI", kart["hesap_id"], yer["hesap_id"], veri["tutar_kurus"], yer["ad"],
             musteri_id=veri["musteri_id"], kart_id=veri["kart_id"], is_yeri_id=veri["is_yeri_id"]))
+        # Harcama kategorinin aylık bütçesinde bir eşiği geçtiyse müşteriye haber verilir.
+        if sonuc.karar != "RET":
+            self._butce_denetimi(zaman, veri["musteri_id"], veri["is_yeri_id"], veri["tutar_kurus"])
         # Banka kartıyla yapılan harcamanın para üstü kumbaraya aktarılır. Bakiye yetmezse aktarım yapılmaz.
         if sonuc.karar != "RET":
             self._para_ustu(zaman, veri["musteri_id"], kart["hesap_id"], veri["tutar_kurus"])
@@ -355,10 +408,13 @@ class ZiyaretciServisi:
     def _kart_durumu(self, zaman: int, veri: dict) -> None:
         if veri["durum"] not in ("AKTIF", "BLOKE"):
             raise GecersizIstek("Geçersiz kart durumu")
-        kart = self.db.execute("SELECT durum FROM kartlar WHERE id = ? AND musteri_id = ?",
+        kart = self.db.execute("SELECT durum, tur FROM kartlar WHERE id = ? AND musteri_id = ?",
                                (veri["kart_id"], veri["musteri_id"])).fetchone()
         if kart is None:
             raise GecersizIstek("Kart bulunamadı")
+        # Sanal kart dondurulmaz, silinir; silinen sanal kart yeniden açılmaz.
+        if kart["tur"] == "SANAL":
+            raise GecersizIstek("Sanal kart kapatılıp açılamaz; silip yenisini alabilirsiniz")
         if kart["durum"] == veri["durum"]:
             return
         with self.db:
@@ -571,6 +627,101 @@ class ZiyaretciServisi:
         with self.db:
             self.db.execute("UPDATE talimatlar SET aktif = 0 WHERE id = ?", (veri["talimat_id"],))
 
+    # ---------- vadeli mevduat ----------
+
+    # Bakiye yetmezse olay kaydedilmez; boş vadeli hesap açılmasın diye bakiye önceden denetlenir.
+    def _vadeli_ac(self, zaman: int, veri: dict) -> tuple[int, IslemSonucu]:
+        m, tutar, gun = veri["musteri_id"], veri["tutar_kurus"], veri["vade_gun"]
+        if gun not in VADELI_SECENEKLERI:
+            raise GecersizIstek("Vade seçeneklerden biri olmalı")
+        if not isinstance(tutar, int) or tutar < VADELI_EN_AZ_KURUS:
+            raise GecersizIstek(f"Vadeli hesaba en az {kurus_bicimle(VADELI_EN_AZ_KURUS)} yatırılmalı")
+        acik = self.db.execute("SELECT COUNT(*) FROM vadeli_hesaplar WHERE musteri_id = ? AND durum = 'ACIK'", (m,)).fetchone()[0]
+        if acik >= EN_FAZLA_VADELI:
+            raise GecersizIstek(f"En fazla {EN_FAZLA_VADELI} açık vadeli hesabınız olabilir")
+        vadesiz = self.db.execute("SELECT id, bakiye_kurus FROM hesaplar WHERE musteri_id = ? AND tur = 'VADESIZ'", (m,)).fetchone()
+        if vadesiz["bakiye_kurus"] < tutar:
+            raise GecersizIstek("Vadesiz hesabınızda yeterli bakiye yok")
+        with self.db:
+            hesap_id = hesap_ac(self.db, "VADELI", f"{gun} Gün Vadeli TL", "MUSTERI", zaman, m, 0)
+            self.db.execute("INSERT INTO vadeli_hesaplar (hesap_id, musteri_id, anapara_kurus, vade_gun, yillik_faiz_onbinde,"
+                            " stopaj_onbinde, acilis, vade_sonu) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            (hesap_id, m, tutar, gun, VADELI_SECENEKLERI[gun], vadeli_stopaji(gun), zaman, zaman + gun * GUN))
+        sonuc = self.sim.motor.isle(IslemIstegi(zaman, "VADELI", "ZIYARETCI", vadesiz["id"], hesap_id, tutar,
+                                                "Vadeli hesap açılışı", musteri_id=m))
+        # Para aktarımı reddedilirse vadeli hesap hiç açılmamış sayılır; faiz işlemesin diye satır kapatılır.
+        if sonuc.karar == "RET":
+            with self.db:
+                self.db.execute("UPDATE vadeli_hesaplar SET durum = 'BOZULDU', brut_faiz_kurus = 0, stopaj_kurus = 0,"
+                                " kapanis = ? WHERE hesap_id = ?", (zaman, hesap_id))
+        return hesap_id, sonuc
+
+    def _vadeli_boz(self, zaman: int, veri: dict) -> IslemSonucu:
+        v = self.db.execute("SELECT durum FROM vadeli_hesaplar WHERE hesap_id = ? AND musteri_id = ?",
+                            (veri["hesap_id"], veri["musteri_id"])).fetchone()
+        if v is None or v["durum"] != "ACIK":
+            raise GecersizIstek("Açık vadeli hesap bulunamadı")
+        return vadeli_kapat(self.sim.motor, self.db, zaman, veri["hesap_id"], bozuldu=True)
+
+    # ---------- sanal kart ----------
+
+    def _sanal_kart_ac(self, zaman: int, veri: dict) -> int:
+        m = veri["musteri_id"]
+        if self.db.execute("SELECT 1 FROM kartlar WHERE musteri_id = ? AND tur = 'SANAL' AND durum = 'AKTIF'", (m,)).fetchone():
+            raise GecersizIstek("Zaten bir sanal kartınız var")
+        kredi = self.db.execute("SELECT id FROM hesaplar WHERE musteri_id = ? AND tur = 'KREDI_KARTI'", (m,)).fetchone()
+        if kredi is None:
+            raise GecersizIstek("Sanal kart için kredi kartı hesabı gerekir")
+        yerel = istanbul_saati(zaman)
+        with self.db:
+            kart_id = kart_ekle(self.db, _rng("sanal", m, zaman), m, kredi["id"], "SANAL",
+                                _ay_ekle(yerel.year, yerel.month, SANAL_KART_AY), SANAL_KART_LIMITI_KURUS)
+            self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                            (m, zaman, "Sanal kartınız oluşturuldu; yalnız internet alışverişinde kullanılabilir."))
+        return kart_id
+
+    def _sanal_kart_sil(self, zaman: int, veri: dict) -> None:
+        kart = self.db.execute("SELECT durum FROM kartlar WHERE id = ? AND musteri_id = ? AND tur = 'SANAL'",
+                               (veri["kart_id"], veri["musteri_id"])).fetchone()
+        if kart is None or kart["durum"] != "AKTIF":
+            raise GecersizIstek("Silinecek sanal kart bulunamadı")
+        with self.db:
+            self.db.execute("UPDATE kartlar SET durum = 'BLOKE' WHERE id = ?", (veri["kart_id"],))
+            self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                            (veri["musteri_id"], zaman, "Sanal kartınız silindi."))
+
+    # ---------- bütçe ----------
+
+    def _butce_ayari(self, zaman: int, veri: dict) -> None:
+        kategori, limit = veri["kategori"], veri.get("limit_kurus")
+        if kategori not in IS_YERI_KATEGORILERI or kategori == "FATURA":
+            raise GecersizIstek("Geçersiz kategori")
+        with self.db:
+            if limit is None:
+                self.db.execute("DELETE FROM butceler WHERE musteri_id = ? AND kategori = ?", (veri["musteri_id"], kategori))
+                return
+            if not isinstance(limit, int) or not ISTEK_EN_AZ_KURUS <= limit <= ISTEK_EN_FAZLA_KURUS:
+                raise GecersizIstek(f"Bütçe {kurus_bicimle(ISTEK_EN_AZ_KURUS)} ile {kurus_bicimle(ISTEK_EN_FAZLA_KURUS)} arasında olmalı")
+            self.db.execute("INSERT INTO butceler VALUES (?, ?, ?) ON CONFLICT (musteri_id, kategori)"
+                            " DO UPDATE SET limit_kurus = excluded.limit_kurus", (veri["musteri_id"], kategori, limit))
+
+    # Bu ay kategoride yapılan kart harcamalarının toplamı, harcamadan önce ve sonra eşiklerle karşılaştırılır.
+    def _butce_denetimi(self, zaman: int, musteri_id: int, is_yeri_id: int, tutar: int) -> None:
+        satir = self.db.execute("SELECT b.kategori, b.limit_kurus FROM butceler b JOIN is_yerleri y ON y.kategori = b.kategori"
+                                " WHERE b.musteri_id = ? AND y.id = ?", (musteri_id, is_yeri_id)).fetchone()
+        if satir is None:
+            return
+        sonra = bu_ayki_kategori_harcamasi(self.db, musteri_id, satir["kategori"], zaman)
+        once = sonra - tutar
+        esik = max((e for e in BUTCE_ESIKLERI if once * 100 < satir["limit_kurus"] * e <= sonra * 100), default=None)
+        if esik is None:
+            return
+        ad = KATEGORI_ADLARI.get(satir["kategori"], satir["kategori"])
+        mesaj = (f"{ad} bütçenizi aştınız: bu ay {kurus_bicimle(sonra)} / {kurus_bicimle(satir['limit_kurus'])}." if esik >= 100
+                 else f"{ad} bütçenizin %{esik}'ine ulaştınız: bu ay {kurus_bicimle(sonra)} / {kurus_bicimle(satir['limit_kurus'])}.")
+        with self.db:
+            self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)", (musteri_id, zaman, mesaj))
+
     def _bildirimler_okundu(self, zaman: int, veri: dict) -> None:
         with self.db:
             self.db.execute("UPDATE bildirimler SET okundu = 1 WHERE musteri_id = ? AND zaman <= ?", (veri["musteri_id"], zaman))
@@ -631,3 +782,4 @@ class ZiyaretciServisi:
                 "INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
                 (veri["musteri_id"], zaman, mesaj),
             )
+

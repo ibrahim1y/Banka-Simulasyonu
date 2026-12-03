@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiAl } from '../../api.js';
-import { PROFILLER, etiket, kullanilabilir } from '../../bicim.js';
+// Panel müşteri ayrıntısında sanal kart türü de ortak sözlükten etiketlenir.
+import { KART_TURLERI, PROFILLER, etiket, kullanilabilir } from '../../bicim.js';
 import IslemSatiri from '../../bilesenler/IslemSatiri.jsx';
 import { girdiSinifi, HataKutusu, ikincilDugme, Kutu, Yukleniyor } from '../../bilesenler/ortak.jsx';
 import { kurusuBicimle } from '../../para.js';
@@ -146,7 +147,8 @@ export function MusteriDetayi({ musteriId, kapat }) {
                   <li key={k.id} className="flex flex-wrap justify-between gap-2">
                     <span className="font-mono">{k.numara}</span>
                     <span className="text-slate-500 dark:text-slate-400">
-                      {k.tur === 'KREDI' ? 'Kredi' : 'Banka'} · {k.son_kullanma} · {k.durum === 'BLOKE' ? 'kapalı' : 'açık'}
+                      {/* Banka, kredi ve sanal kart etiketleri tek sözlükten gösterilir. */}
+                      {etiket(KART_TURLERI, k.tur)} · {k.son_kullanma} · {k.durum === 'BLOKE' ? 'kapalı' : 'açık'}
                     </span>
                   </li>
                 ))}

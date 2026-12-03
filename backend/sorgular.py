@@ -5,6 +5,7 @@ from pathlib import Path
 
 from islem_motoru import GUN
 from para import ISTANBUL, gun_baslangici, istanbul_saati
+from uretici import KUMBARA_FAIZI_ONBINDE, KUMBARA_STOPAJI_ONBINDE, faiz_hesapla
 
 # Bir işlemin listelerde gösterilmesi için gereken her şey tek sorguda toplanır.
 _ISLEM_SORGUSU = """
@@ -324,7 +325,9 @@ def kumbara(db: sqlite3.Connection, musteri_id: int) -> dict | None:
                        " JOIN hesaplar h ON h.id = k.hesap_id WHERE k.musteri_id = ?", (musteri_id,)).fetchone()
     if satir is None:
         return None
-    return {**dict(satir), "para_ustu": bool(satir["para_ustu"])}
+    # Kumbaranın yıllık faizi ve stopajı da gösterilir.
+    return {**dict(satir), "para_ustu": bool(satir["para_ustu"]), "yillik_faiz_onbinde": KUMBARA_FAIZI_ONBINDE,
+            "stopaj_onbinde": KUMBARA_STOPAJI_ONBINDE}
 
 
 # Müşteriden istenen (gelen) ve müşterinin istediği (giden) son istekler, karşı tarafın adıyla.
@@ -347,3 +350,31 @@ def talimatlar(db: sqlite3.Connection, musteri_id: int) -> list[dict]:
         " LEFT JOIN hesaplar h ON h.id = t.alan_hesap_id LEFT JOIN musteriler m ON m.id = h.musteri_id"
         " LEFT JOIN is_yerleri y ON y.id = t.is_yeri_id WHERE t.musteri_id = ? AND t.aktif = 1 ORDER BY t.gun, t.id",
         (musteri_id,))]
+
+
+# Müşterinin vadeli hesapları, açıklar önce. Açık hesapta vade sonunda alınacak brüt faiz ve stopaj da döner.
+def vadeli_hesaplar(db: sqlite3.Connection, musteri_id: int) -> list[dict]:
+    sonuc = []
+    for s in db.execute("SELECT v.*, h.numara, h.bakiye_kurus FROM vadeli_hesaplar v JOIN hesaplar h ON h.id = v.hesap_id"
+                        " WHERE v.musteri_id = ? ORDER BY v.durum <> 'ACIK', v.vade_sonu DESC LIMIT 30", (musteri_id,)):
+        d = dict(s)
+        if d["durum"] == "ACIK":
+            d["brut_faiz_kurus"], d["stopaj_kurus"] = faiz_hesapla(d["anapara_kurus"], d["yillik_faiz_onbinde"],
+                                                                   d["vade_gun"], d["stopaj_onbinde"])
+        sonuc.append(d)
+    return sonuc
+
+
+# Müşterinin bütçeleri ve her kategoride bu ay yapılan kart harcaması.
+def butceler(db: sqlite3.Connection, musteri_id: int) -> list[dict]:
+    zaman = int(db.execute("SELECT deger FROM simulasyon_durumu WHERE anahtar = 'son_islenen_zaman'").fetchone()[0])
+    return [{"kategori": s["kategori"], "limit_kurus": s["limit_kurus"],
+             "harcanan_kurus": bu_ayki_kategori_harcamasi(db, musteri_id, s["kategori"], zaman)}
+            for s in db.execute("SELECT kategori, limit_kurus FROM butceler WHERE musteri_id = ? ORDER BY kategori", (musteri_id,))]
+
+# Müşterinin bu ay (İstanbul saatiyle) kategoride onaylanmış kart harcamalarının toplamı.
+def bu_ayki_kategori_harcamasi(db: sqlite3.Connection, musteri_id: int, kategori: str, zaman: int) -> int:
+    ay_basi = int(istanbul_saati(zaman).replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
+    return db.execute("SELECT COALESCE(SUM(i.tutar_kurus), 0) FROM islemler i JOIN is_yerleri y ON y.id = i.is_yeri_id"
+                      " WHERE i.musteri_id = ? AND i.tur = 'KART_HARCAMA' AND i.karar <> 'RET' AND y.kategori = ?"
+                      " AND i.zaman >= ? AND i.zaman <= ?", (musteri_id, kategori, ay_basi, zaman)).fetchone()[0]

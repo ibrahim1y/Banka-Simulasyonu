@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 4
+SEMA_SURUMU = 5
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -20,12 +20,19 @@ YUKSELTILEBILIR_SURUMLER = ()
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
 # BIRIKIM, müşterinin kumbara hesabıdır.
-HESAP_TURLERI = ("VADESIZ", "KREDI_KARTI", "IS_YERI", "SISTEM", "BIRIKIM")
-KART_TURLERI = ("BANKA", "KREDI")
+HESAP_TURLERI = ("VADESIZ", "KREDI_KARTI", "IS_YERI", "SISTEM", "BIRIKIM",
+                 # Vadeli mevduat hesabı.
+                 "VADELI")
+# SANAL, kredi kartı hesabına bağlı ve yalnız internette geçen karttır.
+KART_TURLERI = ("BANKA", "KREDI", "SANAL")
 KART_DURUMLARI = ("AKTIF", "BLOKE")
 MUSTERI_PROFILLERI = ("OGRENCI", "BEYAZ_YAKA", "MAVI_YAKA", "ESNAF", "EMEKLI")
 ISLEM_TURLERI = ("ACILIS", "MAAS", "KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "KREDI_KARTI_ODEME",
-                 "YATIRIM_GONDER", "YATIRIM_CEK", "YATIRIM_IADE", "KUMBARA")
+                 "YATIRIM_GONDER", "YATIRIM_CEK", "YATIRIM_IADE", "KUMBARA",
+                 # Vadeli hesaba para koyma ve çekme, faiz ödemesi ve faizden kesilen stopaj.
+                 "VADELI", "FAIZ", "STOPAJ")
+# Vadeli hesabın durumları. BOZULDU, vadesinden önce kapatılan ve faiz almayan hesaptır.
+VADELI_DURUMLARI = ("ACIK", "KAPANDI", "BOZULDU")
 # Para isteğinin durumları.
 ISTEK_DURUMLARI = ("BEKLIYOR", "ODENDI", "REDDEDILDI", "IPTAL")
 # Düzenli ödeme talimatı türleri.
@@ -246,6 +253,35 @@ CREATE TABLE IF NOT EXISTS talimatlar (
     CHECK ((tur = 'FATURA') = (is_yeri_id IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS talimatlar_musteri ON talimatlar(musteri_id);
+
+-- Vadeli mevduat. Anapara VADELI türündeki hesapta durur; vade sonunda brüt faiz ödenir, stopaj kesilir
+-- ve hesaptaki para vadesize döner. Faiz oranı açılışta sabitlenir (yıllık, on binde bir cinsinden).
+CREATE TABLE IF NOT EXISTS vadeli_hesaplar (
+    hesap_id INTEGER PRIMARY KEY REFERENCES hesaplar(id),
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    anapara_kurus INTEGER NOT NULL CHECK (anapara_kurus > 0),
+    vade_gun INTEGER NOT NULL CHECK (vade_gun > 0),
+    yillik_faiz_onbinde INTEGER NOT NULL CHECK (yillik_faiz_onbinde >= 0),
+    stopaj_onbinde INTEGER NOT NULL CHECK (stopaj_onbinde >= 0),
+    acilis INTEGER NOT NULL,
+    vade_sonu INTEGER NOT NULL,
+    durum TEXT NOT NULL DEFAULT 'ACIK' CHECK (durum IN ({_secenekler(VADELI_DURUMLARI)})),
+    brut_faiz_kurus INTEGER,
+    stopaj_kurus INTEGER,
+    kapanis INTEGER,
+    CHECK ((durum = 'ACIK') = (kapanis IS NULL))
+);
+CREATE INDEX IF NOT EXISTS vadeli_hesaplar_musteri ON vadeli_hesaplar(musteri_id);
+CREATE INDEX IF NOT EXISTS vadeli_hesaplar_vade ON vadeli_hesaplar(durum, vade_sonu);
+
+-- Müşterinin kategori başına aylık harcama bütçesi. Kartla harcama bütçenin %80'ini ve tamamını
+-- geçtiğinde müşteriye haber verilir; harcama engellenmez.
+CREATE TABLE IF NOT EXISTS butceler (
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    kategori TEXT NOT NULL CHECK (kategori IN ({_secenekler(IS_YERI_KATEGORILERI)})),
+    limit_kurus INTEGER NOT NULL CHECK (limit_kurus > 0),
+    PRIMARY KEY (musteri_id, kategori)
+);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

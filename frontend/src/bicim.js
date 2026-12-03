@@ -10,10 +10,19 @@ const ZAMAN_BICIMI = new Intl.DateTimeFormat('tr-TR', {
 });
 
 const GUN_BICIMI = new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'short' });
+// Vadeli mevduat vade sonu ve kapanış tarihlerini saatsiz gün/ay/yıl biçiminde göstermek için kullanılır.
+const TARIH_BICIMI = new Intl.DateTimeFormat('tr-TR', {
+  timeZone: 'Europe/Istanbul',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
 
 // Sunucu zamanları UTC Unix saniyesi olarak gönderir; ekranda İstanbul saatiyle gösterilir.
 export const zamanBicimle = (saniye) => ZAMAN_BICIMI.format(new Date(saniye * 1000));
 export const gunBicimle = (saniye) => GUN_BICIMI.format(new Date(saniye * 1000));
+// Unix saniyesini İstanbul saatine göre gün/ay/yıl metnine çevirir.
+export const tarihBicimle = (saniye) => TARIH_BICIMI.format(new Date(saniye * 1000));
 
 export const ISLEM_TURLERI = {
   ACILIS: 'Hesap açılışı',
@@ -29,6 +38,17 @@ export const ISLEM_TURLERI = {
   YATIRIM_IADE: 'Aktarım iadesi',
   // Kumbara aktarım ve para üstü hareketleri için işlem türü etiketi.
   KUMBARA: 'Kumbara',
+  // Vadeli mevduat açılış/bozma, faiz ödemesi ve stopaj kesintisi için işlem türü etiketleri.
+  VADELI: 'Vadeli hesap',
+  FAIZ: 'Faiz',
+  STOPAJ: 'Stopaj',
+};
+
+// Kart türü kodlarının ekrandaki Türkçe etiketleri.
+export const KART_TURLERI = {
+  BANKA: 'Banka kartı',
+  KREDI: 'Kredi kartı',
+  SANAL: 'Sanal kart',
 };
 
 export const KATEGORILER = {
@@ -53,6 +73,8 @@ export const KURALLAR = {
   KART_SURESI_DOLMUS: 'Süresi dolmuş kart',
   KART_GUNLUK_LIMIT: 'Kart günlük limiti',
   KART_INTERNET_KAPALI: 'Kart internete kapalı',
+  // Sanal kartla fiziksel iş yerinde ödeme denendiğinde dönen kural etiketi.
+  SANAL_KART_FIZIKSEL: 'Sanal kart fiziksel iş yerinde',
   HAVALE_GUNLUK_LIMIT: 'Havale günlük limiti',
   YATIRIM_ISLEM_LIMITI: 'Aktarım işlem limiti',
   YATIRIM_GUNLUK_LIMIT: 'Aktarım günlük limiti',

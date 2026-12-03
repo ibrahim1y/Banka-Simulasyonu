@@ -4,6 +4,8 @@ import { apiGonder } from '../../api.js';
 import { kullanilabilir } from '../../bicim.js';
 import { birincilDugme, girdiSinifi, HataKutusu, ikincilDugme, Kutu, SonucKutusu } from '../../bilesenler/ortak.jsx';
 import { gizliBicimle, useGizli } from '../../gizli.js';
+// Kumbara aylık tahmini net faiz hesabı ve oran biçimleyici.
+import { aylikNetFaiz, oranYuzdeBicimle } from '../../faiz.js';
 import { hedefKalanKurus, hedefYuzdesi } from '../../odemeler.js';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
 
@@ -94,6 +96,10 @@ export default function Kumbara({ kumbara, vadesiz, yenile }) {
   const yuzde = hedefYuzdesi(kumbara.bakiye_kurus, kumbara.hedef_kurus);
   const kalan = hedefKalanKurus(kumbara.bakiye_kurus, kumbara.hedef_kurus);
   const paraUstuAcik = Boolean(kumbara.para_ustu);
+  // Kumbara yıllık faiz ve stopaj oranlarıyla mevcut bakiyenin aylık tahmini net faizini hesaplar.
+  const yillikFaizOnbinde = kumbara.yillik_faiz_onbinde ?? 3000;
+  const stopajOnbinde = kumbara.stopaj_onbinde ?? 1750;
+  const tahminiAylikNetKurus = aylikNetFaiz(kumbara.bakiye_kurus, yillikFaizOnbinde, stopajOnbinde);
 
   return (
     <Kutu baslik="Kumbara">
@@ -137,6 +143,20 @@ export default function Kumbara({ kumbara, vadesiz, yenile }) {
             </div>
           </div>
         )}
+
+        {/* Kumbara yıllık faiz kuralı ve mevcut bakiye için aylık tahmini net faiz bilgisi. */}
+        <div className="rounded-2xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-950 dark:border-teal-900 dark:bg-teal-950/50 dark:text-teal-100">
+          <p>
+            Yıllık {oranYuzdeBicimle(yillikFaizOnbinde, true)} faiz, ayın ilk günü geçen ayın ortalama bakiyesine işlenir
+            (stopaj {oranYuzdeBicimle(stopajOnbinde, true)}).
+          </p>
+          <p className="mt-1 font-medium text-teal-800 dark:text-teal-300">
+            Aylık tahmini net faiz:{' '}
+            <span className="font-semibold tabular-nums">
+              {gizliBicimle(gizli, kurusuBicimle(tahminiAylikNetKurus))}
+            </span>
+          </p>
+        </div>
 
         <div className="space-y-3 rounded-2xl bg-slate-50 p-4 text-sm dark:bg-slate-800/50">
           <div className="flex items-start justify-between gap-3">

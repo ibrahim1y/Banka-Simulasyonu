@@ -180,6 +180,9 @@ class IslemMotoru:
             # Müşteri kartını internet alışverişine kapattıysa e-ticaret harcaması reddedilir.
             if self._internet_kapali(kart["id"]) and self._kategori(istek.is_yeri_id) == "E_TICARET":
                 sonuclar.append(KuralSonucu("KART_INTERNET_KAPALI", "RET", "Kart internet alışverişine kapalı"))
+            # Sanal kart yalnız internet alışverişinde geçer.
+            if kart["tur"] == "SANAL" and self._kategori(istek.is_yeri_id) != "E_TICARET":
+                sonuclar.append(KuralSonucu("SANAL_KART_FIZIKSEL", "RET", "Sanal kart yalnız internet alışverişinde kullanılır"))
             harcanan = self._bugunku_toplam("kart_id", kart["id"], "KART_HARCAMA", istek.zaman)
             if harcanan + istek.tutar_kurus > kart["gunluk_limit_kurus"]:
                 kalan = max(kart["gunluk_limit_kurus"] - harcanan, 0)

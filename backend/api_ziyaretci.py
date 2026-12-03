@@ -11,7 +11,8 @@ from api_panel import okuma_db, simulasyon
 from isimler import HAVALE_ACIKLAMALARI
 from islem_motoru import GecersizIstek, IslemSonucu
 from simulasyon import SimulasyonHazirDegil
-from ziyaretci import KART_LIMIT_ALT_SINIRI_KURUS, KART_LIMIT_UST_SINIRLARI, ZiyaretciServisi, anahtar_ozeti
+from ziyaretci import (KART_LIMIT_ALT_SINIRI_KURUS, KART_LIMIT_UST_SINIRLARI, VADELI_EN_AZ_KURUS, VADELI_SECENEKLERI,
+                       ZiyaretciServisi, anahtar_ozeti, vadeli_stopaji)
 
 router = APIRouter(prefix="/api")
 
@@ -90,6 +91,18 @@ class TalimatIstegi(BaseModel):
     is_yeri_id: int | None = None
 
 
+# Vadeli hesap açma isteği; vade, sunulan seçeneklerden biri olmalı.
+class VadeliIstegi(BaseModel):
+    tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    vade_gun: int
+
+
+# Kategori bütçesi; limit_kurus boşsa bütçe kaldırılır.
+class ButceIstegi(BaseModel):
+    kategori: str = Field(max_length=20)
+    limit_kurus: int | None = Field(default=None, gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+
+
 def ziyaretci_acik(sim=Depends(simulasyon)) -> None:
     """Yetişme sürerken veya olay günlüğü yokken ziyaretçi müşterileri veritabanında bulunmaz. Bu durumda anahtar
     "tanınmadı" (401) denmez, "şu an hizmet verilemiyor" (503) denir; arayüz 401'de anahtarı sildiği için bu ayrım önemlidir."""
@@ -147,6 +160,8 @@ def get_ben(db=Depends(okuma_db), m: int = Depends(musteri)):
     detay["kart_limit_araligi"] = {"en_az_kurus": KART_LIMIT_ALT_SINIRI_KURUS, "en_cok_kurus": KART_LIMIT_UST_SINIRLARI}
     # Kumbara henüz açılmadıysa None döner.
     detay["kumbara"] = sorgular.kumbara(db, m)
+    # Bütçeler, bu ayki harcamayla birlikte.
+    detay["butceler"] = sorgular.butceler(db, m)
     return detay
     return detay
 
@@ -294,3 +309,40 @@ def post_talimat(istek: TalimatIstegi, m: int = Depends(musteri), s: ZiyaretciSe
 @router.post("/ben/talimatlar/{talimat_id}/sil", status_code=204)
 def post_talimat_sil(talimat_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     _calistir(s.talimat_sil, m, talimat_id)
+
+
+# Vadeli hesap seçenekleri ve müşterinin vadeli hesapları; hesap açma ve vadesinden önce bozma.
+@router.get("/ben/vadeli")
+def get_vadeli(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return {"en_az_kurus": VADELI_EN_AZ_KURUS,
+            "secenekler": [{"vade_gun": g, "yillik_faiz_onbinde": f, "stopaj_onbinde": vadeli_stopaji(g)}
+                           for g, f in VADELI_SECENEKLERI.items()],
+            "hesaplar": sorgular.vadeli_hesaplar(db, m)}
+
+
+@router.post("/ben/vadeli", status_code=201)
+def post_vadeli(istek: VadeliIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    hesap_id, sonuc = _calistir(s.vadeli_ac, m, istek.tutar_kurus, istek.vade_gun)
+    return {"hesap_id": hesap_id, **_sonuc(sonuc)}
+
+
+@router.post("/ben/vadeli/{hesap_id}/boz")
+def post_vadeli_boz(hesap_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _sonuc(_calistir(s.vadeli_boz, m, hesap_id))
+
+
+# Sanal kart açma ve silme.
+@router.post("/ben/sanal-kart", status_code=201)
+def post_sanal_kart(m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return {"kart_id": _calistir(s.sanal_kart_ac, m)}
+
+
+@router.post("/ben/sanal-kart/{kart_id}/sil", status_code=204)
+def post_sanal_kart_sil(kart_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.sanal_kart_sil, m, kart_id)
+
+
+# Kategori bütçesi belirleme veya kaldırma.
+@router.post("/ben/butce", status_code=204)
+def post_butce(istek: ButceIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.butce_ayari, m, istek.kategori, istek.limit_kurus)

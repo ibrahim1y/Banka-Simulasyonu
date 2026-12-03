@@ -30,6 +30,10 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 - Hesap hareketleri ve bildirimler. Sonuç kutusu, işlemin hangi kurala takıldığını anlatır.
 - Şüpheli işlemde onay adımı: uyarı kuralına takılan havaleler hemen gerçekleşmez; 15 dakika içinde onaylanabilir veya iptal edilebilir.
 - Güvenlik eğitimi: kurgusal dolandırıcılık senaryoları, anlık geri bildirim, puan takibi ve temel güvenlik kuralları.
+- Bölümlere ayrılmış Hesabım deneyimi: Özet, Hesaplar, Kartlar, Ödemeler, Birikim, Döviz ve Altın, Güvenlik bölümleri arasında kesintisiz gezinme.
+- Döviz ve altın: Amerikan Doları, Euro ve Gram Altın güncel alış-satış kurları, son 30 günün kur grafikleri, anlık TL önizlemeli alım-satım ve varlık takibi.
+- Giriş geçmişi: son oturumların tarih-saat ve cihaz bilgisiyle Güvenlik bölümünde listelenmesi.
+- Otomatik yatırım izni ve fiyat alarmı bildirimleri: yatırım platformundaki düzenli yatırım talimatları için aylık sınır belirleme, otomatik para taleplerini işleme ve fiyat alarmlarını bildirimlere kaydetme.
 - Tanıdık sanal müşteriler zaman zaman ziyaretçiye para gönderir.
 
 **Banka Paneli**
@@ -37,6 +41,7 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 - Son 30 günün işlem hacmi; uyarı alan ve reddedilen işlemlerin günlük grafiği. Grafikler tablo olarak da görüntülenebilir.
 - Canlı işlem akışı (Server-Sent Events).
 - Kurallara takılan işlemler, kategori dağılımı, müşteri arama ve müşteri ayrıntısı.
+- Müşteri grupları ve kural raporu: son 30 gün için profil bazlı bakiye, gelir, harcama ve uyarı oranı tablosu ile kural bazlı ret/uyarı, 24 saatlik dağılım ve en sık kategori raporu.
 - Kural laboratuvarı: uyarı kurallarının eşiklerini geçmiş işlemler üzerinde deneyerek etkisini ve değişen örnek işlemleri gerçek kuralları değiştirmeden inceleme.
 
 ## İşlem motoru ve kurallar

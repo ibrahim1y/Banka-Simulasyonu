@@ -9,6 +9,10 @@ import { MusteriArama, MusteriDetayi } from './panel/Musteriler.jsx';
 import Uyarilar from './panel/Uyarilar.jsx';
 // Kural eşiklerini geçmiş işlemler üzerinde sınayan laboratuvar bölümü eklendi.
 import KuralLaboratuvari from './panel/KuralLaboratuvari.jsx';
+// Banka paneline müşteri grupları özet kartı eklendi.
+import MusteriGruplari from './panel/MusteriGruplari.jsx';
+// Banka paneline ayrıntılı kural raporu kartı eklendi.
+import KuralRaporu from './panel/KuralRaporu.jsx';
 
 // Özet rakamlar ve grafikler yarım dakikada bir yenilenir; canlı akış kendi bağlantısıyla anında gelir.
 const YENILEME_ARALIGI_MS = 30_000;
@@ -107,6 +111,12 @@ export default function BankaPaneli() {
           </Kutu>
         </div>
       </div>
+
+      {/* Profil bazlı müşteri grupları özeti kartı. */}
+      <MusteriGruplari yenilemeSayaci={yenilemeSayaci} />
+
+      {/* Kural bazlı ret/uyarı, saatlik dağılım ve kategori raporu kartı. */}
+      <KuralRaporu yenilemeSayaci={yenilemeSayaci} />
 
       {/* Banka paneline kural eşiklerini deneme bölümü eklendi. */}
       <KuralLaboratuvari />

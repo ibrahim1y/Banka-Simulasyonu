@@ -1,33 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { NavLink, Outlet } from 'react-router';
 import { ApiHatasi, anahtariOku, anahtariYaz, apiAl, apiGonder } from '../api.js';
-import { PROFILLER, etiket, yenileriBasaEkle } from '../bicim.js';
-import { HataKutusu, Kutu, Yukleniyor } from '../bilesenler/ortak.jsx';
-import Bildirimler from './hesabim/Bildirimler.jsx';
-import HarcamaAnalizi from './hesabim/HarcamaAnalizi.jsx';
-import Hareketler from './hesabim/Hareketler.jsx';
-import { KrediOzeti, VadesizBakiye } from './hesabim/Hesaplarim.jsx';
+import { yenileriBasaEkle } from '../bicim.js';
+import { HataKutusu, Yukleniyor } from '../bilesenler/ortak.jsx';
 import HosGeldin from './hesabim/HosGeldin.jsx';
-import IslemFormlari from './hesabim/IslemFormlari.jsx';
-import Kartlarim from './hesabim/Kartlarim.jsx';
 // Vadesiz hesap takma adı yönetim kartı Hesabım sayfasına eklenir.
-import TakmaAdKarti from './hesabim/TakmaAdKarti.jsx';
 // Kumbara birikim kartı Hesabım sayfasına eklenir.
-import Kumbara from './hesabim/Kumbara.jsx';
 // Para isteme ve bölüştürme kartı Hesabım sayfasına eklenir.
-import ParaIste from './hesabim/ParaIste.jsx';
 // Düzenli ödeme ve otomatik fatura talimatları kartı Hesabım sayfasına eklenir.
-import DuzenliOdemeler from './hesabim/DuzenliOdemeler.jsx';
 // Vadeli mevduat kartı Hesabım sayfasına eklenir.
-import VadeliMevduat from './hesabim/VadeliMevduat.jsx';
 // Kredi hesaplayıcı kartı Hesabım sayfasına eklenir.
-import KrediHesaplayici from './hesabim/KrediHesaplayici.jsx';
 // Aylık kategori bütçesi kartı Hesabım sayfasına eklenir.
-import Butceler from './hesabim/Butceler.jsx';
 // Şüpheli işlemlerde onay bekleyen havaleler kartı Hesabım sayfasına eklenir.
-import BekleyenIslemler from './hesabim/BekleyenIslemler.jsx';
 // Dolandırıcılık senaryoları güvenlik eğitimi kartı Hesabım sayfasına eklenir.
-import GuvenlikEgitimi from './hesabim/GuvenlikEgitimi.jsx';
 
 const SAYFA = 30;
 // Simülasyondaki diğer müşteriler zaman zaman para gönderdiği için sayfa arada bir yenilenir.
@@ -49,21 +34,53 @@ const getir = () =>
   ]);
 
 // Bakiyenin altındaki hızlı işlemler. İlk üçü aşağıdaki formun ilgili sekmesini açar.
-const HIZLI_ISLEMLER = [
-  { kod: 'havale', ad: 'Para gönder', cizim: 'M6 18 18 6M9 6h9v9' },
-  { kod: 'kart', ad: 'Kartla öde', cizim: 'M3 6h18v12H3zM3 10.5h18' },
-  { kod: 'borc', ad: 'Borç öde', cizim: 'M5 12.5l4.5 4.5L19 7' },
+// Hesabım alt bölümleri için dikey menü ve mobil sekme şeridi tanımları.
+const BOLUMLER = [
+  { yol: '/', ad: 'Özet', cizim: 'M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z' },
+  { yol: '/hesaplar', ad: 'Hesaplar', cizim: 'M3 7h18M3 12h18M3 17h12' },
+  { yol: '/kartlar', ad: 'Kartlar', cizim: 'M3 6h18v12H3zM3 10.5h18' },
+  { yol: '/odemeler', ad: 'Ödemeler', cizim: 'M6 18 18 6M9 6h9v9' },
+  { yol: '/birikim', ad: 'Birikim', cizim: 'M12 3v18M5 10l7-7 7 7' },
+  { yol: '/doviz', ad: 'Döviz ve Altın', cizim: 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6' },
+  { yol: '/guvenlik', ad: 'Güvenlik', cizim: 'M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6z' },
 ];
 
-function YuvarlakSimge({ cizim, vurgulu }) {
+// Giriş kaydının oturum başına bir kez gönderildiğini izleyen anahtar.
+const OTURUM_KAYIT_ANAHTARI = 'banka_oturum_kaydedildi';
+
+// Bölüm menüsü öğelerinin ortak simgesi.
+function BolumSimgesi({ cizim }) {
   return (
-    <span className={`flex size-15 items-center justify-center rounded-full transition-colors ${vurgulu ? 'bg-teal-700 text-white group-hover:bg-teal-800 dark:bg-teal-600' : 'bg-slate-200 group-hover:bg-slate-300 dark:bg-slate-800 dark:group-hover:bg-slate-700'}`}>
-      <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d={cizim} />
-      </svg>
-    </span>
+    <svg
+      aria-hidden="true"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="shrink-0"
+    >
+      <path d={cizim} />
+    </svg>
   );
 }
+
+const masaustuMenuSinifi = ({ isActive }) =>
+  `flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm transition-colors ${
+    isActive
+      ? 'bg-teal-700 font-semibold text-white dark:bg-teal-600'
+      : 'font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+  }`;
+
+const mobilSekmeSinifi = ({ isActive }) =>
+  `flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm transition-colors ${
+    isActive
+      ? 'bg-white font-semibold text-slate-900 shadow-xs dark:bg-slate-950 dark:text-slate-100'
+      : 'font-medium text-slate-700 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700'
+  }`;
 
 // Ziyaretçinin kendi sanal müşterisinin sayfası.
 export default function Hesabim() {
@@ -84,8 +101,9 @@ export default function Hesabim() {
   const [hata, setHata] = useState(null);
   const [not, setNot] = useState(null);
   const [olusturuluyor, setOlusturuluyor] = useState(false);
-  const [sekme, setSekme] = useState('havale');
-  const formlar = useRef(null);
+  // Giriş kaydının oturum başına bir kez yazılması ve Son girişler kartının yenilenmesi için durumlar.
+  const [oturumSayaci, setOturumSayaci] = useState(0);
+  const oturumKaydedilenRef = useRef(null);
 
   // Para istekleri ve talimatları yenileme yanıtıyla güncellenir.
   // Vadeli mevduat verisi de yenileme yanıtıyla güncellenir.
@@ -135,6 +153,30 @@ export default function Hesabim() {
     };
   }, [anahtar, uygula, hatayiIsle]);
 
+  // Müşteri yüklendikten sonra oturum başına bir kez giriş kaydı oluşturur.
+  useEffect(() => {
+    if (!anahtar || !ben) return;
+    try {
+      if (sessionStorage.getItem(OTURUM_KAYIT_ANAHTARI) === anahtar) return;
+    } catch {
+      // depolama kapalıysa bellek içi işaretle devam edilir
+    }
+    if (oturumKaydedilenRef.current === anahtar) return;
+    oturumKaydedilenRef.current = anahtar;
+    apiGonder('/api/ben/oturum')
+      .then(() => {
+        try {
+          sessionStorage.setItem(OTURUM_KAYIT_ANAHTARI, anahtar);
+        } catch {
+          // depolama kapalıysa sessizce devam edilir
+        }
+        setOturumSayaci((s) => s + 1);
+      })
+      .catch(() => {
+        oturumKaydedilenRef.current = null;
+      });
+  }, [anahtar, ben]);
+
   const olustur = async () => {
     setOlusturuluyor(true);
     setHata(null);
@@ -179,107 +221,81 @@ export default function Hesabim() {
     setVadeli(null);
     // Müşteri unutulduğunda bekleyen işlemler listesi temizlenir.
     setBekleyenIslemler([]);
+    // Müşteri unutulduğunda oturum kaydı işareti de sıfırlanır.
+    oturumKaydedilenRef.current = null;
+    try {
+      sessionStorage.removeItem(OTURUM_KAYIT_ANAHTARI);
+    } catch {
+      // depolama kapalıysa yoksayılır
+    }
   };
 
   if (!anahtar) return <HosGeldin olustur={olustur} bekliyor={olusturuluyor} hata={hata} not={not} />;
   if (!ben) return hata ? <HataKutusu mesaj={hata} tekrarDene={yenile} /> : <Yukleniyor metin="Hesabın yükleniyor…" />;
 
-  const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
-  const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
-  const islemAc = (kod) => {
-    setSekme(kod);
-    formlar.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  // Hesabım alt bölümleri arasında paylaşılan veri bağlamı.
+  const baglam = {
+    ben,
+    hareketler,
+    analiz,
+    istekler,
+    talimatlar,
+    vadeli,
+    bekleyenIslemler,
+    sonaGelindi,
+    eskilerYukleniyor,
+    dahaFazla,
+    yenile,
+    cik,
+    oturumSayaci,
   };
-  const hizliSinif = 'group flex flex-col items-center gap-2 text-center text-[13px] font-medium sm:text-sm';
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">
-            Merhaba, {ben.ad} {ben.soyad}
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            {ben.sehir} · {etiket(PROFILLER, ben.profil)} · kurgusal müşteri
-          </p>
+    <div className="min-w-0">
+      {/* Mobilde üstte yatay kaydırılabilir bölüm sekme şeridi. */}
+      <nav aria-label="Hesabım bölümleri" className="mb-5 w-full max-w-full overflow-x-auto pb-1 lg:hidden">
+        <div className="flex w-max gap-1 rounded-full bg-slate-100 p-1 dark:bg-slate-800">
+          {BOLUMLER.map((b) => (
+            <NavLink key={b.yol} to={b.yol} end={b.yol === '/'} className={mobilSekmeSinifi}>
+              <BolumSimgesi cizim={b.cizim} />
+              <span>{b.ad}</span>
+            </NavLink>
+          ))}
         </div>
-        <Bildirimler okunmamis={ben.okunmamis_bildirim} yenile={yenile} />
-      </div>
-      {hata && <HataKutusu mesaj={hata} tekrarDene={yenile} />}
-      {/* Onay bekleyen şüpheli işlemler varsa sayfanın üstünde dikkat çeken kart olarak gösterilir. */}
-      <BekleyenIslemler bekleyenler={bekleyenIslemler} simdi={ben.simdi} yenile={yenile} />
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-12">
-        <div className="min-w-0 space-y-8">
-          <VadesizBakiye hesap={vadesiz} />
-          <div className="grid max-w-md grid-cols-4 gap-2">
-            {HIZLI_ISLEMLER.map((i) => (
-              <button key={i.kod} type="button" onClick={() => islemAc(i.kod)} className={hizliSinif}>
-                <YuvarlakSimge cizim={i.cizim} vurgulu={i.kod === 'havale'} />
-                {i.ad}
-              </button>
-            ))}
-            <Link to="/yatirim" className={hizliSinif}>
-              <YuvarlakSimge cizim="M3 17l6-6 4 4 8-9" />
-              Yatırım yap
-            </Link>
-          </div>
-          <div ref={formlar}>
-            {/* Bekleyen işlemler forma da verilir; karttan onaylanan havalenin kutusu formda kapanır. */}
-            <IslemFormlari ben={ben} yenile={yenile} sekme={sekme} setSekme={setSekme} bekleyenler={bekleyenIslemler} />
-          </div>
-          {/* Vadeli mevduat açma, canlı getiri önizleme ve hesap bozma kartı. */}
-          <VadeliMevduat vadeli={vadeli} vadesiz={vadesiz} yenile={yenile} />
-          {/* Para isteme, hesap bölüştürme ve istek yanıtlama kartı. */}
-          <ParaIste ben={ben} istekler={istekler} yenile={yenile} />
-          {/* Düzenli havale ve otomatik fatura talimatları kartı. */}
-          <DuzenliOdemeler ben={ben} talimatlar={talimatlar} yenile={yenile} />
-          {/* KKDF ve BSMV dahil tüketici kredisi hesaplayıcı kartı. */}
-          <KrediHesaplayici />
-          {/* Aylık kart harcaması kategori bütçeleri ve ilerleme çubukları kartı. */}
-          <Butceler butceler={ben.butceler} yenile={yenile} />
-          <HarcamaAnalizi analiz={analiz} />
-          <Hareketler
-            hareketler={hareketler}
-            musteriId={ben.id}
-            dahaFazla={dahaFazla}
-            sonaGelindi={sonaGelindi}
-            yukleniyor={eskilerYukleniyor}
-          />
-          {/* Kurgusal dolandırıcılık senaryoları ve temel güvenlik kuralları kartı. */}
-          <GuvenlikEgitimi />
-        </div>
-        <div className="min-w-0 space-y-5">
-          <Kartlarim kartlar={ben.kartlar} limitAraligi={ben.kart_limit_araligi} yenile={yenile} />
-          {kredi && <KrediOzeti hesap={kredi} />}
-          {/* Kumbara birikim, para üstü ve hedef kartı. */}
-          <Kumbara kumbara={ben.kumbara} vadesiz={vadesiz} yenile={yenile} />
-          {/* Müşterinin takma adını tanımlama, değiştirme ve kaldırma kartı. */}
-          <TakmaAdKarti takmaAd={ben.takma_ad} yenile={yenile} />
-          {/* Yatırım hesabının kendi sayfası var. */}
-          <Kutu baslik="Yatırım hesabı">
-            <p className="text-sm text-slate-600 dark:text-slate-300">Para aktarımı ve alım-satım Yatırım sayfasında.</p>
-            <Link to="/yatirim" className="mt-2 inline-block text-sm font-medium text-teal-700 underline dark:text-teal-400">
-              Yatırım sayfasını aç
-            </Link>
-          </Kutu>
-          <Kutu baslik="Tanıdıklarım">
-            <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
-              Bu sanal müşteriler zaman zaman sana para gönderir. Onlara para göndermek için hesap numaralarını kullanabilirsin.
-            </p>
-            <ul className="space-y-1.5">
-              {ben.tanidiklar.map((t) => (
-                <li key={t.id} className="flex items-center justify-between gap-2 text-sm">
-                  <span className="truncate">
-                    {t.ad} {t.soyad}
-                  </span>
-                  <span className="shrink-0 font-mono text-xs text-slate-500 dark:text-slate-400">{t.hesap_no}</span>
-                </li>
+      </nav>
+
+      {/* Masaüstünde solda dikey bölüm menüsü, sağda seçili bölüm içeriği. */}
+      <div className="lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8">
+        <aside className="hidden lg:block">
+          <div className="sticky top-6 space-y-4">
+            <nav aria-label="Hesabım bölümleri" className="space-y-1 rounded-3xl bg-white p-2 dark:bg-slate-900">
+              {BOLUMLER.map((b) => (
+                <NavLink key={b.yol} to={b.yol} end={b.yol === '/'} className={masaustuMenuSinifi}>
+                  <BolumSimgesi cizim={b.cizim} />
+                  <span>{b.ad}</span>
+                </NavLink>
               ))}
-            </ul>
-          </Kutu>
-          <button type="button" onClick={cik} className="text-xs text-slate-500 underline dark:text-slate-400">
-            Bu tarayıcıda sanal müşterimi unut
-          </button>
+            </nav>
+            <button type="button" onClick={cik} className="px-3 text-xs text-slate-500 underline dark:text-slate-400">
+              Bu tarayıcıda sanal müşterimi unut
+            </button>
+          </div>
+        </aside>
+
+        <div className="min-w-0 space-y-6">
+          {hata && <HataKutusu mesaj={hata} tekrarDene={yenile} />}
+          {/* Onay bekleyen şüpheli işlemler varsa sayfanın üstünde dikkat çeken kart olarak gösterilir. */}
+          {/* Bekleyen işlemler forma da verilir; karttan onaylanan havalenin kutusu formda kapanır. */}
+          {/* Vadeli mevduat açma, canlı getiri önizleme ve hesap bozma kartı. */}
+          {/* Para isteme, hesap bölüştürme ve istek yanıtlama kartı. */}
+          {/* Düzenli havale ve otomatik fatura talimatları kartı. */}
+          {/* KKDF ve BSMV dahil tüketici kredisi hesaplayıcı kartı. */}
+          {/* Aylık kart harcaması kategori bütçeleri ve ilerleme çubukları kartı. */}
+          {/* Kurgusal dolandırıcılık senaryoları ve temel güvenlik kuralları kartı. */}
+          {/* Kumbara birikim, para üstü ve hedef kartı. */}
+          {/* Müşterinin takma adını tanımlama, değiştirme ve kaldırma kartı. */}
+          {/* Yatırım hesabının kendi sayfası var. */}
+          <Outlet context={baglam} />
         </div>
       </div>
     </div>

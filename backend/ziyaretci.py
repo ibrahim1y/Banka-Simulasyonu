@@ -17,11 +17,12 @@ import secrets
 from isimler import ERKEK_ADLARI, HAVALE_ACIKLAMALARI, KADIN_ADLARI, SEHIRLER, SOYADLARI
 from islem_motoru import GUN, GecersizIstek, IslemIstegi, IslemSonucu
 from para import istanbul_saati, kurus_bicimle
-from sorgular import bu_ayki_kategori_harcamasi
-from veritabani import IS_YERI_KATEGORILERI
+from sorgular import bu_ayki_kategori_harcamasi, bu_ayki_otomatik_aktarim
+from veritabani import DOVIZ_BIRIMLERI, IS_YERI_KATEGORILERI
+import doviz
 from simulasyon import Simulasyon
-from uretici import (_agirlikli, _ay_ekle, _rng, hesap_ac, istegi_ode, istegi_reddet, kart_ekle, sistem_hesabi,
-                     vadeli_kapat)
+from uretici import (_agirlikli, _ay_ekle, _rng, acik_sistem_hesabi, hesap_ac, istegi_ode, istegi_reddet, kart_ekle,
+                     sistem_hesabi, vadeli_kapat)
 
 ACILIS_BAKIYESI_KURUS = 25_000_00
 KREDI_LIMITI_KURUS = 20_000_00
@@ -62,6 +63,18 @@ VADELI_EN_AZ_KURUS = 1_000_00
 EN_FAZLA_VADELI = 5
 # Uyarıya takılan havale bu süre içinde onaylanmazsa geçersiz olur.
 ONAY_SURESI_SN = 15 * 60
+# Yatırım platformundan gelen fiyat alarmı bildirimleri müşteri başına günde bu sayıyla sınırlıdır.
+GUNLUK_ALARM_BILDIRIMI = 50
+SEMBOL_DESENI = re.compile(r"^[A-Z0-9.]{1,12}$")
+# Otomatik yatırım izninin aylık üst sınırı.
+OTOMATIK_IZIN_EN_FAZLA_KURUS = 100_000_00
+# Aynı cihazdan bu süre içinde yapılan girişler tek giriş sayılır.
+OTURUM_ARALIGI_SN = 30 * 60
+# Döviz ve altın alış-satışında tek işlemin TL karşılığının sınırları.
+DOVIZ_EN_AZ_KURUS = 1_00
+DOVIZ_EN_FAZLA_KURUS = 100_000_00
+# Alış-satışın TL ayağının karşı tarafı olan sistem hesabı. İlk işlemde açılır.
+DOVIZ_HESABI = "Döviz ve Altın Pozisyonu"
 
 
 # TL mevduatta vadeye göre stopaj: 6 aya kadar %17,5, 1 yıla kadar %15, daha uzunsa %10.
@@ -129,6 +142,15 @@ class ZiyaretciServisi:
         # Onay bekleyen havaleyi onaylama ve iptal etme.
         sim.ziyaretci_olayi_tanimla("BEKLEYEN_ONAYLA", self._bekleyen_onayla)
         sim.ziyaretci_olayi_tanimla("BEKLEYEN_IPTAL", self._bekleyen_iptal)
+        # Yatırım platformundaki fiyat alarmının bildirimi.
+        sim.ziyaretci_olayi_tanimla("FIYAT_ALARMI", self._fiyat_alarmi)
+        # Otomatik yatırım izni verme ve kaldırma.
+        sim.ziyaretci_olayi_tanimla("OTOMATIK_IZIN", self._otomatik_izin)
+        # Giriş kaydı.
+        sim.ziyaretci_olayi_tanimla("OTURUM", self._oturum)
+        # Döviz ve altın alış-satışı.
+        sim.ziyaretci_olayi_tanimla("DOVIZ_AL", self._doviz_al)
+        sim.ziyaretci_olayi_tanimla("DOVIZ_SAT", self._doviz_sat)
 
     @property
     def db(self):
@@ -165,6 +187,31 @@ class ZiyaretciServisi:
     def bekleyen_iptal(self, musteri_id: int, bekleyen_id: int) -> None:
         self.sim.ziyaretci_olayi("BEKLEYEN_IPTAL", {"musteri_id": musteri_id, "bekleyen_id": bekleyen_id})
 
+    # Fiyatlar kuruş cinsinden gelir.
+    def fiyat_alarmi(self, musteri_id: int, sembol: str, hedef_kurus: int, fiyat_kurus: int, yon: str) -> None:
+        self.sim.ziyaretci_olayi("FIYAT_ALARMI", {"musteri_id": musteri_id, "sembol": sembol, "hedef_kurus": hedef_kurus,
+                                                  "fiyat_kurus": fiyat_kurus, "yon": yon})
+
+    # aylik_limit_kurus boşsa izin kaldırılır.
+    def otomatik_izin(self, musteri_id: int, aylik_limit_kurus: int | None) -> None:
+        self.sim.ziyaretci_olayi("OTOMATIK_IZIN", {"musteri_id": musteri_id, "aylik_limit_kurus": aylik_limit_kurus})
+
+    # Aynı cihazdan kısa süre önce giriş yapıldıysa olay hiç yazılmaz; günlük şişmez.
+    def oturum(self, musteri_id: int, cihaz: str) -> None:
+        with self.sim.kilit:
+            son = self.db.execute("SELECT zaman FROM oturumlar WHERE musteri_id = ? AND cihaz = ? ORDER BY id DESC LIMIT 1",
+                                  (musteri_id, cihaz)).fetchone()
+            if son is not None and max(int(self.sim.saat()), self.sim.imlec) - son[0] < OTURUM_ARALIGI_SN:
+                return
+            self.sim.ziyaretci_olayi("OTURUM", {"musteri_id": musteri_id, "cihaz": cihaz})
+
+    # miktar, birimin yüzde biri cinsindendir (ör. 150 = 1,50 dolar).
+    def doviz_al(self, musteri_id: int, birim: str, miktar: int) -> dict:
+        return self.sim.ziyaretci_olayi("DOVIZ_AL", {"musteri_id": musteri_id, "birim": birim, "miktar": miktar})
+
+    def doviz_sat(self, musteri_id: int, birim: str, miktar: int) -> dict:
+        return self.sim.ziyaretci_olayi("DOVIZ_SAT", {"musteri_id": musteri_id, "birim": birim, "miktar": miktar})
+
     def kart_harcamasi(self, musteri_id: int, kart_id: int, is_yeri_id: int, tutar_kurus: int) -> IslemSonucu:
         return self.sim.ziyaretci_olayi("KART_HARCAMA", {
             "musteri_id": musteri_id, "kart_id": kart_id, "is_yeri_id": is_yeri_id, "tutar_kurus": tutar_kurus})
@@ -188,9 +235,14 @@ class ZiyaretciServisi:
     def bildirimler_okundu(self, musteri_id: int) -> None:
         self.sim.ziyaretci_olayi("BILDIRIMLER_OKUNDU", {"musteri_id": musteri_id})
 
-    def yatirim_gonder(self, musteri_id: int, kimlik: str, tutar_kurus: int) -> AktarimSonucu:
+    def yatirim_gonder(self, musteri_id: int, kimlik: str, tutar_kurus: int, otomatik: bool = False) -> AktarimSonucu:
         """Parayı vadesiz hesaptan düşer; platform onaylayana kadar aktarım bekler."""
-        return self.sim.ziyaretci_olayi("YATIRIM_GONDER", {"musteri_id": musteri_id, "kimlik": kimlik, "tutar_kurus": tutar_kurus})
+        veri = {"musteri_id": musteri_id, "kimlik": kimlik, "tutar_kurus": tutar_kurus}
+        # Platformun düzenli yatırım için istediği aktarım otomatik izne ve aylık sınırına bağlıdır.
+        # Alan yalnızca otomatik aktarımda yazılır; eski olaylar değişmeden yeniden oynatılır.
+        if otomatik:
+            veri["otomatik"] = True
+        return self.sim.ziyaretci_olayi("YATIRIM_GONDER", veri)
 
     def yatirim_cek(self, musteri_id: int, kimlik: str, tutar_kurus: int) -> AktarimSonucu:
         """Çekim kaydı açar. Para, platform nakdi düştüğünü bildirince (yatirim_tamamla) hesaba yazılır."""
@@ -409,6 +461,8 @@ class ZiyaretciServisi:
         if mevcut is not None:
             return mevcut
         m, tutar = veri["musteri_id"], veri["tutar_kurus"]
+        if veri.get("otomatik"):
+            self._otomatik_sinir_denetimi(zaman, m, tutar)
         sonuc = self.sim.motor.isle(
             IslemIstegi(zaman, "YATIRIM_GONDER", "ZIYARETCI", self._vadesiz(m), self._yatirim_hesabi(zaman), tutar,
                         "Yatırım hesabına aktarım", musteri_id=m),
@@ -418,7 +472,105 @@ class ZiyaretciServisi:
         with self.db:
             self.db.execute("INSERT INTO yatirim_aktarimlari (kimlik, musteri_id, yon, tutar_kurus, durum, islem_id, olusturma)"
                             " VALUES (?, ?, 'GONDER', ?, 'BEKLIYOR', ?, ?)", (veri["kimlik"], m, tutar, sonuc.islem_id, zaman))
+            # Otomatik aktarım aylık sınıra sayılır.
+            if veri.get("otomatik"):
+                self.db.execute("INSERT INTO otomatik_aktarimlar (kimlik, musteri_id, tutar_kurus, zaman) VALUES (?, ?, ?, ?)",
+                                (veri["kimlik"], m, tutar, zaman))
         return AktarimSonucu(sonuc.islem_id, sonuc.karar, sonuc.kural_sonuclari, "BEKLIYOR")
+
+    # İzin yoksa veya bu ayki otomatik aktarımlarla sınır aşılıyorsa aktarım yapılmaz.
+    def _otomatik_sinir_denetimi(self, zaman: int, m: int, tutar: int) -> None:
+        izin = self.db.execute("SELECT aylik_limit_kurus FROM otomatik_yatirim_izinleri WHERE musteri_id = ?", (m,)).fetchone()
+        if izin is None:
+            raise GecersizIstek("Otomatik yatırım izni verilmemiş")
+        kullanilan = bu_ayki_otomatik_aktarim(self.db, m, zaman)
+        if kullanilan + tutar > izin[0]:
+            raise GecersizIstek(f"Otomatik yatırım izninin aylık sınırı aşılıyor (kalan: {kurus_bicimle(max(izin[0] - kullanilan, 0))})")
+
+    # Platformdan gelen alarmın bildirimi müşterinin bildirimlerine yazılır.
+    def _fiyat_alarmi(self, zaman: int, veri: dict) -> None:
+        m, sembol, yon = veri["musteri_id"], veri["sembol"], veri["yon"]
+        if not SEMBOL_DESENI.match(sembol) or yon not in ("UST", "ALT"):
+            raise GecersizIstek("Alarm bilgisi geçersiz")
+        if not all(isinstance(veri[k], int) and 0 < veri[k] <= 10_000_000_00 for k in ("hedef_kurus", "fiyat_kurus")):
+            raise GecersizIstek("Alarm fiyatı geçersiz")
+        bugun = self.db.execute("SELECT COUNT(*) FROM bildirimler WHERE musteri_id = ? AND zaman >= ? AND mesaj LIKE 'Fiyat alarmı:%'",
+                                (m, zaman - GUN)).fetchone()[0]
+        if bugun >= GUNLUK_ALARM_BILDIRIMI:
+            raise GecersizIstek("Günlük fiyat alarmı bildirimi sınırına ulaşıldı")
+        mesaj = (f"Fiyat alarmı: {sembol} {'yükseldi' if yon == 'UST' else 'düştü'}, {kurus_bicimle(veri['fiyat_kurus'])} "
+                 f"(hedef {kurus_bicimle(veri['hedef_kurus'])}).")
+        with self.db:
+            self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)", (m, zaman, mesaj))
+
+    def _otomatik_izin(self, zaman: int, veri: dict) -> None:
+        m, limit = veri["musteri_id"], veri["aylik_limit_kurus"]
+        with self.db:
+            if limit is None:
+                self.db.execute("DELETE FROM otomatik_yatirim_izinleri WHERE musteri_id = ?", (m,))
+                return
+            if not isinstance(limit, int) or not 0 < limit <= OTOMATIK_IZIN_EN_FAZLA_KURUS:
+                raise GecersizIstek(f"Aylık sınır en fazla {kurus_bicimle(OTOMATIK_IZIN_EN_FAZLA_KURUS)} olabilir")
+            self.db.execute("INSERT INTO otomatik_yatirim_izinleri (musteri_id, aylik_limit_kurus) VALUES (?, ?)"
+                            " ON CONFLICT (musteri_id) DO UPDATE SET aylik_limit_kurus = excluded.aylik_limit_kurus", (m, limit))
+
+    def _oturum(self, zaman: int, veri: dict) -> None:
+        cihaz = veri["cihaz"]
+        if not isinstance(cihaz, str) or not 0 < len(cihaz) <= 40:
+            raise GecersizIstek("Cihaz bilgisi geçersiz")
+        with self.db:
+            self.db.execute("INSERT INTO oturumlar (musteri_id, zaman, cihaz) VALUES (?, ?, ?)", (veri["musteri_id"], zaman, cihaz))
+
+    # Döviz alışı. Müşteri bankanın satış kurundan alır; TL tutarı kuruşa yukarı yuvarlanır.
+    def _doviz_al(self, zaman: int, veri: dict) -> dict:
+        m, birim, miktar = self._doviz_denetimi(veri)
+        kur = doviz.kurlar(birim, zaman)[1]
+        tl = -(-miktar * kur // 100)
+        self._doviz_tutar_denetimi(tl)
+        sonuc = self.sim.motor.isle(IslemIstegi(zaman, "DOVIZ_ALIS", "ZIYARETCI", self._vadesiz(m),
+                                                acik_sistem_hesabi(self.db, DOVIZ_HESABI, zaman), tl,
+                                                f"{doviz.BIRIMLER[birim][0]} alışı", musteri_id=m))
+        if sonuc.karar != "RET":
+            with self.db:
+                self.db.execute("INSERT INTO doviz_hesaplari (musteri_id, birim, miktar) VALUES (?, ?, ?)"
+                                " ON CONFLICT (musteri_id, birim) DO UPDATE SET miktar = miktar + excluded.miktar", (m, birim, miktar))
+                self._doviz_kaydi(zaman, m, birim, "ALIS", miktar, kur, tl, sonuc.islem_id)
+        return {"sonuc": sonuc, "kur_kurus": kur, "tl_kurus": tl}
+
+    # Döviz satışı. Müşteri bankanın alış kurundan satar; TL tutarı kuruşa aşağı yuvarlanır.
+    def _doviz_sat(self, zaman: int, veri: dict) -> dict:
+        m, birim, miktar = self._doviz_denetimi(veri)
+        mevcut = self.db.execute("SELECT miktar FROM doviz_hesaplari WHERE musteri_id = ? AND birim = ?", (m, birim)).fetchone()
+        if mevcut is None or mevcut[0] < miktar:
+            raise GecersizIstek(f"Yeterli {doviz.BIRIMLER[birim][1]} yok")
+        kur = doviz.kurlar(birim, zaman)[0]
+        tl = miktar * kur // 100
+        self._doviz_tutar_denetimi(tl)
+        sonuc = self.sim.motor.isle(IslemIstegi(zaman, "DOVIZ_SATIS", "ZIYARETCI", acik_sistem_hesabi(self.db, DOVIZ_HESABI, zaman),
+                                                self._vadesiz(m), tl, f"{doviz.BIRIMLER[birim][0]} satışı"))
+        if sonuc.karar != "RET":
+            with self.db:
+                self.db.execute("UPDATE doviz_hesaplari SET miktar = miktar - ? WHERE musteri_id = ? AND birim = ?", (miktar, m, birim))
+                self._doviz_kaydi(zaman, m, birim, "SATIS", miktar, kur, tl, sonuc.islem_id)
+        return {"sonuc": sonuc, "kur_kurus": kur, "tl_kurus": tl}
+
+    def _doviz_denetimi(self, veri: dict) -> tuple[int, str, int]:
+        birim, miktar = veri["birim"], veri["miktar"]
+        if birim not in DOVIZ_BIRIMLERI:
+            raise GecersizIstek("Bilinmeyen döviz birimi")
+        if not isinstance(miktar, int) or miktar <= 0:
+            raise GecersizIstek("Miktar sıfırdan büyük olmalı")
+        return veri["musteri_id"], birim, miktar
+
+    @staticmethod
+    def _doviz_tutar_denetimi(tl: int) -> None:
+        if not DOVIZ_EN_AZ_KURUS <= tl <= DOVIZ_EN_FAZLA_KURUS:
+            raise GecersizIstek(f"İşlemin TL karşılığı {kurus_bicimle(DOVIZ_EN_AZ_KURUS)} ile "
+                                f"{kurus_bicimle(DOVIZ_EN_FAZLA_KURUS)} arasında olmalı")
+
+    def _doviz_kaydi(self, zaman, m, birim, yon, miktar, kur, tl, islem_id) -> None:
+        self.db.execute("INSERT INTO doviz_islemleri (musteri_id, birim, yon, miktar, kur_kurus, tl_kurus, islem_id, zaman)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (m, birim, yon, miktar, kur, tl, islem_id, zaman))
 
     def _cekim_istegi(self, zaman: int, musteri_id: int, tutar: int, tur: str, aciklama: str) -> IslemIstegi:
         return IslemIstegi(zaman, tur, "ZIYARETCI", self._yatirim_hesabi(zaman), self._vadesiz(musteri_id), tutar, aciklama)

@@ -38,7 +38,8 @@ const platformYaniti = (p, { tur, veri, anahtar }) => {
 
 let platform;
 const tekHesap = () => Object.values(platform.hesaplar)[0] ?? { nakit: 0, islenen: [] };
-const yatirimiAc = (page) => page.getByRole('link', { name: 'Yatırım', exact: true }).click();
+// Özet bölümündeki hızlı işlem bağlantısıyla karışmasın diye üst menüdeki bağlantı kullanılır.
+const yatirimiAc = (page) => page.getByRole('banner').getByRole('link', { name: 'Yatırım', exact: true }).click();
 const bagli = (page) => expect(kutu(page, 'Yatırım hesabı').getByText('Bağlı', { exact: true })).toBeVisible();
 
 test.beforeEach(async ({ request, context, page, baseURL }) => {

@@ -7,12 +7,16 @@ import { bagliMi, platformBaglantisi, platformKokeni, yatirimAnahtari } from '..
 import { kurusuBicimle } from '../para.js';
 import { useTema } from '../tema.js';
 import YatirimHesabi from './hesabim/YatirimHesabi.jsx';
+// Aylık otomatik yatırım izni yönetim kartı Yatırım sayfasına eklenir.
+import OtomatikYatirimIzni from './hesabim/OtomatikYatirimIzni.jsx';
 
 const baglanti = platformBaglantisi();
 const hizmet = aktarimHizmeti({
   baglanti,
   api: {
-    gonder: (kimlik, tutar) => apiGonder('/api/ben/yatirim/gonder', { kimlik, tutar_kurus: tutar }),
+    // Otomatik para taleplerinde otomatik: true alanı gönderilir.
+    gonder: (kimlik, tutar, secenekler) =>
+      apiGonder('/api/ben/yatirim/gonder', { kimlik, tutar_kurus: tutar, ...(secenekler?.otomatik ? { otomatik: true } : {}) }),
     cek: (kimlik, tutar) => apiGonder('/api/ben/yatirim/cek', { kimlik, tutar_kurus: tutar }),
     tamamla: (kimlik) => apiGonder(`/api/ben/yatirim/${kimlik}/tamamla`),
     vazgec: (kimlik) => apiGonder(`/api/ben/yatirim/${kimlik}/vazgec`),
@@ -26,9 +30,13 @@ const DURUM_METNI = {
 };
 
 // Platformun gösterildiği çerçeve. Çerçeve sayfaya konur konmaz dinlenmeye başlanır.
-function PlatformCercevesi({ hesap, durumBildir }) {
+// Çerçeve bağlantısı platformdan gelen fiyat alarmı bildirimi ve otomatik para talebi işleyicilerini de bağlar.
+function PlatformCercevesi({ hesap, durumBildir, bildirimGelince, paraTalebiGelince }) {
   const cerceve = useRef(null);
-  useLayoutEffect(() => baglanti.bagla(cerceve.current, hesap, durumBildir), [hesap, durumBildir]);
+  useLayoutEffect(
+    () => baglanti.bagla(cerceve.current, hesap, durumBildir, { bildirimGelince, paraTalebiGelince }),
+    [hesap, durumBildir, bildirimGelince, paraTalebiGelince],
+  );
   return (
     <iframe
       ref={cerceve}
@@ -50,6 +58,10 @@ export default function Yatirim() {
   const [deneme, setDeneme] = useState(0);
   const [hata, setHata] = useState(null);
   const [musteriYok, setMusteriYok] = useState(!anahtar);
+  // Otomatik yatırım izni verisi, son otomatik talep bilgi satırı ve tekil işleme kümesi.
+  const [otomatikIzin, setOtomatikIzin] = useState(null);
+  const [otomatikBilgi, setOtomatikBilgi] = useState(null);
+  const islenenTalepler = useRef(new Set());
 
   const yenile = useCallback(
     () =>
@@ -62,17 +74,73 @@ export default function Yatirim() {
       ),
     [],
   );
+
+  // Aylık otomatik yatırım izni durumunu sunucudan yeniler.
+  const izinYenile = useCallback(
+    () =>
+      apiAl('/api/ben/yatirim/otomatik-izin').then(
+        (veri) => setOtomatikIzin(veri),
+        () => {},
+      ),
+    [],
+  );
+
   // Platform bankayla aynı temada görünür.
   const tema = useTema();
   useEffect(() => baglanti.temaBildir(tema), [tema]);
   const durumBildir = useCallback((ad, neden) => setDurum({ ad, neden }), []);
 
+  // Yatırım platformundan gelen fiyat alarmı bildirimini bankaya kuruş cinsinden iletir.
+  const bildirimGelince = useCallback((mesaj) => {
+    const { sembol, hedef, fiyat, yon } = mesaj.veri;
+    apiGonder('/api/ben/bildirimler/fiyat-alarmi', {
+      sembol,
+      hedef_kurus: Math.round(hedef * 100),
+      fiyat_kurus: Math.round(fiyat * 100),
+      yon,
+    }).catch(() => {});
+  }, []);
+
+  // Yatırım platformundan gelen otomatik para talebini kullanıcıya sormadan bir kez işler ve sonucu platforma bildirir.
+  const paraTalebiGelince = useCallback(
+    async (mesaj) => {
+      if (islenenTalepler.current.has(mesaj.kimlik)) return;
+      islenenTalepler.current.add(mesaj.kimlik);
+      const tutarKurus = mesaj.veri.tutarKurus;
+      const tutarMetni = `${(tutarKurus / 100).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;
+      try {
+        const sonuc = await hizmet.gonder(tutarKurus, { otomatik: true });
+        if (sonuc.tur === 'TAMAM') {
+          baglanti.yanitGonder(mesaj.kimlik, true, { durum: 'GONDERILDI' });
+          setOtomatikBilgi({ basarili: true, metin: `Otomatik yatırım: ${tutarMetni} platforma gönderildi` });
+        } else {
+          const neden =
+            sonuc.tur === 'RET'
+              ? (sonuc.sonuc?.kural_sonuclari?.[0]?.mesaj ?? 'İşlem banka kurallarınca reddedildi.')
+              : (sonuc.mesaj ?? 'Aktarım tamamlanamadı.');
+          baglanti.yanitGonder(mesaj.kimlik, false, { durum: 'REDDEDILDI' }, neden);
+          setOtomatikBilgi({ basarili: false, metin: `Otomatik yatırım reddedildi: ${neden}` });
+        }
+      } catch (e) {
+        const neden = e?.message || 'Otomatik yatırım gerçekleştirilemedi.';
+        baglanti.yanitGonder(mesaj.kimlik, false, { durum: 'REDDEDILDI' }, neden);
+        setOtomatikBilgi({ basarili: false, metin: `Otomatik yatırım reddedildi: ${neden}` });
+      } finally {
+        yenile();
+        izinYenile();
+      }
+    },
+    [yenile, izinYenile],
+  );
+
   useEffect(() => {
     if (!anahtar) return undefined;
     yenile();
+    // Sayfa açılışında otomatik yatırım izni bilgisi de yüklenir.
+    izinYenile();
     const zamanlayici = setInterval(yenile, YENILEME_ARALIGI_MS);
     return () => clearInterval(zamanlayici);
-  }, [anahtar, yenile]);
+  }, [anahtar, yenile, izinYenile]);
 
   const ad = ben && `${ben.ad} ${ben.soyad}`;
   useEffect(() => {
@@ -118,7 +186,21 @@ export default function Yatirim() {
         )}
       </div>
       {hata && <HataKutusu mesaj={hata} tekrarDene={yenile} />}
+      {/* Yatırım hesabına aktarım ve otomatik yatırım izni kartları yan yana veya alt alta gösterilir. */}
       <YatirimHesabi hizmet={hizmet} acik={durum.ad === 'ACIK'} yenile={yenile} />
+      <OtomatikYatirimIzni izin={otomatikIzin} izinYenile={izinYenile} />
+      {otomatikBilgi && (
+        <p
+          role="status"
+          className={`rounded-xl border px-3.5 py-2.5 text-sm ${
+            otomatikBilgi.basarili
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200'
+              : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200'
+          }`}
+        >
+          {otomatikBilgi.metin}
+        </p>
+      )}
       {DURUM_METNI[durum.ad] && (
         <p role="status" className="text-sm text-slate-500 dark:text-slate-400">
           {DURUM_METNI[durum.ad]}
@@ -132,7 +214,13 @@ export default function Yatirim() {
           </button>
         </div>
       )}
-      <PlatformCercevesi key={deneme} hesap={hesap} durumBildir={durumBildir} />
+      <PlatformCercevesi
+        key={deneme}
+        hesap={hesap}
+        durumBildir={durumBildir}
+        bildirimGelince={bildirimGelince}
+        paraTalebiGelince={paraTalebiGelince}
+      />
     </div>
   );
 }

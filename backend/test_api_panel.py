@@ -137,6 +137,28 @@ class PanelTestleri(unittest.TestCase):
         self.assertEqual(api_panel.akis_mesajlari(db, en_son), ([], en_son))
 
     # Kural laboratuvarı mevcut eşiklerle kayıtlı uyarıların aynısını bulur, eşik düşünce daha çok işaretler.
+    # Her profil bir kez görünür; ortalamalar ve uyarı oranı anlamlı aralıktadır.
+    def test_musteri_gruplari(self):
+        gruplar = self._al("/api/panel/musteri-gruplari")
+        self.assertEqual(sorted(g["profil"] for g in gruplar), sorted(set(g["profil"] for g in gruplar)))
+        self.assertEqual(sum(g["musteri_sayisi"] for g in gruplar),
+                         self.sim.db.execute("SELECT COUNT(*) FROM musteriler WHERE ziyaretci_anahtar_ozeti IS NULL").fetchone()[0])
+        for g in gruplar:
+            self.assertTrue(0 <= g["uyari_orani"] <= 1)
+            self.assertGreaterEqual(g["ortalama_gelir_kurus"], 0)
+
+    # Kural raporundaki adetler kayıtlı uyarılarla aynıdır; saat dağılımının toplamı adettir.
+    def test_kural_raporu(self):
+        rapor = self._al("/api/panel/kural-raporu")
+        bit = sorgular.simulasyon_zamani(self.sim.db)
+        kayitli = dict(self.sim.db.execute(
+            "SELECT u.kural, COUNT(*) FROM uyarilar u JOIN islemler i ON i.id = u.islem_id WHERE i.zaman > ? GROUP BY u.kural",
+            (bit - 30 * GUN,)).fetchall())
+        self.assertEqual({k["kural"]: k["adet"] for k in rapor}, kayitli)
+        for k in rapor:
+            self.assertEqual(sum(k["saatler"]), k["adet"])
+            self.assertEqual(k["ret"] + k["uyari"], k["adet"])
+
     def test_kural_laboratuvari(self):
         api_panel.lab_siniri = koruma.HizSiniri()
         tanim = self._al("/api/panel/kural-laboratuvari")

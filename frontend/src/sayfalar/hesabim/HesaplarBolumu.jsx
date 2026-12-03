@@ -1,0 +1,76 @@
+// Hesaplar ve hareketler bölümü: hesap listesi, takma ad, tüm hareketler ve harcama analizi.
+import { useOutletContext } from 'react-router';
+import { Kutu } from '../../bilesenler/ortak.jsx';
+import { gizliBicimle, useGizli } from '../../gizli.js';
+import { kurusuBicimle } from '../../para.js';
+import BolumBasligi from './BolumBasligi.jsx';
+import HarcamaAnalizi from './HarcamaAnalizi.jsx';
+import Hareketler from './Hareketler.jsx';
+import { KrediOzeti, VadesizBakiye } from './Hesaplarim.jsx';
+import TakmaAdKarti from './TakmaAdKarti.jsx';
+
+export default function HesaplarBolumu() {
+  const { ben, hareketler, analiz, vadeli, dahaFazla, sonaGelindi, eskilerYukleniyor, yenile } = useOutletContext();
+  const gizli = useGizli();
+
+  const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
+  const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
+  const acikVadeliler = (vadeli?.hesaplar ?? []).filter((h) => h.durum === 'ACIK');
+
+  return (
+    <div className="space-y-6">
+      <BolumBasligi
+        baslik="Hesaplar ve hareketler"
+        aciklama="Hesap bakiyeleriniz, kolay adresiniz, harcama analiziniz ve tüm hesap hareketleriniz."
+        okunmamis={ben.okunmamis_bildirim}
+        yenile={yenile}
+      />
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-6">
+          <VadesizBakiye hesap={vadesiz} />
+          <HarcamaAnalizi analiz={analiz} />
+          <Hareketler
+            hareketler={hareketler}
+            musteriId={ben.id}
+            dahaFazla={dahaFazla}
+            sonaGelindi={sonaGelindi}
+            yukleniyor={eskilerYukleniyor}
+          />
+        </div>
+        <div className="min-w-0 space-y-5">
+          {kredi && <KrediOzeti hesap={kredi} />}
+          {(ben.kumbara || acikVadeliler.length > 0) && (
+            <Kutu baslik="Diğer hesaplarım">
+              <ul className="divide-y divide-slate-200 text-sm dark:divide-slate-800">
+                {ben.kumbara && (
+                  <li className="flex items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                    <div>
+                      <p className="font-medium">Kumbara</p>
+                      <p className="font-mono text-xs text-slate-500 dark:text-slate-400">{ben.kumbara.numara}</p>
+                    </div>
+                    <span className="font-semibold tabular-nums">
+                      {gizliBicimle(gizli, kurusuBicimle(ben.kumbara.bakiye_kurus))}
+                    </span>
+                  </li>
+                )}
+                {acikVadeliler.map((h) => (
+                  <li key={h.hesap_id} className="flex items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                    <div>
+                      <p className="font-medium">Vadeli hesap ({h.vade_gun} gün)</p>
+                      <p className="font-mono text-xs text-slate-500 dark:text-slate-400">{h.numara}</p>
+                    </div>
+                    <span className="font-semibold tabular-nums">
+                      {gizliBicimle(gizli, kurusuBicimle(h.anapara_kurus))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Kutu>
+          )}
+          <TakmaAdKarti takmaAd={ben.takma_ad} yenile={yenile} />
+        </div>
+      </div>
+    </div>
+  );
+}

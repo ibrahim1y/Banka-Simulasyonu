@@ -1,8 +1,16 @@
 import { lazy, Suspense } from 'react';
-import { NavLink, Outlet, Route, Routes, useLocation } from 'react-router';
+import { Link, NavLink, Outlet, Route, Routes, useLocation } from 'react-router';
 import AltBilgi from './bilesenler/AltBilgi.jsx';
 import SimulasyonBandi from './bilesenler/SimulasyonBandi.jsx';
 import Hesabim from './sayfalar/Hesabim.jsx';
+// Hesabım alt bölümleri iç içe rotalar için içe aktarılır.
+import OzetBolumu from './sayfalar/hesabim/OzetBolumu.jsx';
+import HesaplarBolumu from './sayfalar/hesabim/HesaplarBolumu.jsx';
+import KartlarBolumu from './sayfalar/hesabim/KartlarBolumu.jsx';
+import OdemelerBolumu from './sayfalar/hesabim/OdemelerBolumu.jsx';
+import BirikimBolumu from './sayfalar/hesabim/BirikimBolumu.jsx';
+import DovizBolumu from './sayfalar/hesabim/DovizBolumu.jsx';
+import GuvenlikBolumu from './sayfalar/hesabim/GuvenlikBolumu.jsx';
 import SayfaBulunamadi from './sayfalar/SayfaBulunamadi.jsx';
 import { Yukleniyor } from './bilesenler/ortak.jsx';
 import { temaDegistir, useTema } from './tema.js';
@@ -18,6 +26,9 @@ const BAGLANTILAR = [
   { yol: '/yatirim', ad: 'Yatırım' },
   { yol: '/panel', ad: 'Banka Paneli' },
 ];
+
+// Üst menüdeki Hesabım bağlantısının etkin görüneceği alt adresler.
+const HESABIM_ALT_ADRESLERI = ['/', '/hesaplar', '/kartlar', '/odemeler', '/birikim', '/doviz', '/guvenlik'];
 
 const baglantiSinifi = ({ isActive }) =>
   `rounded-full px-3 py-2.5 text-sm transition-colors sm:px-5 ${
@@ -48,7 +59,10 @@ function TemaDugmesi() {
 // Bütün sayfalarda ortak olan çerçeve. Sayfanın kendisi Outlet'in yerine çizilir.
 function Yerlesim() {
   // Yatırım ekranı geniş bir tablo ve grafik düzeni kullandığı için sayfanın genişliğini kaplar.
-  const genis = useLocation().pathname === '/yatirim';
+  // Hesabım alt adreslerinin tümünde üst menüdeki Hesabım bağlantısı etkin gösterilir.
+  const { pathname } = useLocation();
+  const genis = pathname === '/yatirim';
+  const hesabimEtkin = HESABIM_ALT_ADRESLERI.includes(pathname);
   return (
     <div className="flex min-h-screen flex-col">
       <SimulasyonBandi />
@@ -58,9 +72,22 @@ function Yerlesim() {
           <div className="flex items-center gap-2 sm:gap-3">
             <nav className="flex gap-1 rounded-full bg-slate-100 p-1 dark:bg-slate-800">
               {BAGLANTILAR.map((b) => (
-                <NavLink key={b.yol} to={b.yol} end className={baglantiSinifi}>
-                  {b.ad}
-                </NavLink>
+                // NavLink, end yüzünden alt adreslerde aria-current'ı düşürür; Hesabım bağlantısı Link ile
+                // çizilir ve etkinliği alt adreslere göre verilir.
+                b.yol === '/' ? (
+                  <Link
+                    key={b.yol}
+                    to={b.yol}
+                    aria-current={hesabimEtkin ? 'page' : undefined}
+                    className={baglantiSinifi({ isActive: hesabimEtkin })}
+                  >
+                    {b.ad}
+                  </Link>
+                ) : (
+                  <NavLink key={b.yol} to={b.yol} end className={baglantiSinifi}>
+                    {b.ad}
+                  </NavLink>
+                )
               ))}
             </nav>
             <TemaDugmesi />
@@ -81,7 +108,16 @@ export default function App() {
   return (
     <Routes>
       <Route element={<Yerlesim />}>
-        <Route index element={<Hesabim />} />
+        {/* Hesabım alt bölümleri tek bir müşteri veri bağlamını paylaşan iç içe rotalar olarak tanımlanır. */}
+        <Route element={<Hesabim />}>
+          <Route index element={<OzetBolumu />} />
+          <Route path="hesaplar" element={<HesaplarBolumu />} />
+          <Route path="kartlar" element={<KartlarBolumu />} />
+          <Route path="odemeler" element={<OdemelerBolumu />} />
+          <Route path="birikim" element={<BirikimBolumu />} />
+          <Route path="doviz" element={<DovizBolumu />} />
+          <Route path="guvenlik" element={<GuvenlikBolumu />} />
+        </Route>
         <Route path="yatirim" element={<Yatirim />} />
         <Route path="panel" element={<BankaPaneli />} />
         <Route path="*" element={<SayfaBulunamadi />} />

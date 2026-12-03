@@ -33,17 +33,19 @@ export const aktarimHizmeti = ({ api, baglanti, kimlikUret = () => crypto.random
     }
   };
 
-  const yeni = (mesajTuru, bankadaBaslat) => async (tutarKurus) => {
+  const yeni = (mesajTuru, bankadaBaslat) => async (tutarKurus, secenekler) => {
     // Bağlantı, bankada para hareket etmeden önce denetlenir: hesap açık değilse hiçbir şey olmamıştır.
     await baglanti.ac();
     const kimlik = kimlikUret();
-    const sonuc = await bankadaBaslat(kimlik, tutarKurus);
+    // Otomatik gönderim gibi ek seçenekler banka başlatma çağrısına iletilir.
+    const sonuc = await bankadaBaslat(kimlik, tutarKurus, secenekler);
     if (sonuc.karar === 'RET') return { tur: 'RET', kimlik, sonuc };
     return { ...(await platformaIlet(mesajTuru, kimlik, tutarKurus)), sonuc };
   };
 
   return {
-    gonder: yeni(MESAJ_TURLERI.PARA_GONDER, (kimlik, tutar) => api.gonder(kimlik, tutar)),
+    // Gönderim isteği isteğe bağlı seçeneklerle (ör. otomatik izin) çağrılabilir.
+    gonder: yeni(MESAJ_TURLERI.PARA_GONDER, (kimlik, tutar, secenekler) => api.gonder(kimlik, tutar, secenekler)),
     cek: yeni(MESAJ_TURLERI.PARA_CEK, (kimlik, tutar) => api.cek(kimlik, tutar)),
 
     // Yarım kalan aktarım: platforma sorulur. Hiç işlenmemiş gönderim yeniden iletilir, hiç işlenmemiş çekim iptal edilir.

@@ -11,12 +11,14 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 6
+SEMA_SURUMU = 7
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
 # Sürüm 6 yalnızca bekleyen_islemler tablosunu ekler; sürüm 5 dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (5,)
+# Sürüm 7 işlem türlerine döviz alış ve satışını ekler; CHECK kısıtı değiştiği için eski dosyalar
+# yükseltilemez, temel veritabanı yeniden üretilmelidir.
+YUKSELTILEBILIR_SURUMLER = ()
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -31,7 +33,11 @@ MUSTERI_PROFILLERI = ("OGRENCI", "BEYAZ_YAKA", "MAVI_YAKA", "ESNAF", "EMEKLI")
 ISLEM_TURLERI = ("ACILIS", "MAAS", "KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "KREDI_KARTI_ODEME",
                  "YATIRIM_GONDER", "YATIRIM_CEK", "YATIRIM_IADE", "KUMBARA",
                  # Vadeli hesaba para koyma ve çekme, faiz ödemesi ve faizden kesilen stopaj.
-                 "VADELI", "FAIZ", "STOPAJ")
+                 "VADELI", "FAIZ", "STOPAJ",
+                 # Döviz ve altın alış-satışının TL ayağı.
+                 "DOVIZ_ALIS", "DOVIZ_SATIS")
+# Müşterinin tutabileceği döviz ve kıymetli maden birimleri. XAU gram altındır.
+DOVIZ_BIRIMLERI = ("USD", "EUR", "XAU")
 # Vadeli hesabın durumları. BOZULDU, vadesinden önce kapatılan ve faiz almayan hesaptır.
 VADELI_DURUMLARI = ("ACIK", "KAPANDI", "BOZULDU")
 # Onay bekleyen işlemin durumları. Süresi dolan işlem BEKLIYOR kalır; sorgularda süresi dolmuş gösterilir.
@@ -304,6 +310,52 @@ CREATE TABLE IF NOT EXISTS bekleyen_islemler (
     CHECK ((durum = 'ONAYLANDI') = (islem_id IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS bekleyen_islemler_musteri ON bekleyen_islemler(musteri_id, olusturma);
+
+-- Müşterinin yatırım platformuna verdiği otomatik para çekme izni. Platform düzenli yatırım için
+-- para isterse banka bu aylık sınıra kadar müşteriye sormadan gönderir.
+CREATE TABLE IF NOT EXISTS otomatik_yatirim_izinleri (
+    musteri_id INTEGER PRIMARY KEY REFERENCES musteriler(id),
+    aylik_limit_kurus INTEGER NOT NULL CHECK (aylik_limit_kurus > 0)
+);
+-- Otomatik gönderilen aktarımlar; aylık sınır bunların toplamıyla denetlenir.
+CREATE TABLE IF NOT EXISTS otomatik_aktarimlar (
+    kimlik TEXT PRIMARY KEY REFERENCES yatirim_aktarimlari(kimlik),
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    tutar_kurus INTEGER NOT NULL CHECK (tutar_kurus > 0),
+    zaman INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS otomatik_aktarimlar_musteri ON otomatik_aktarimlar(musteri_id, zaman);
+
+-- Müşterinin girişleri. Yalnızca tarayıcı ve işletim sistemi adı tutulur; adres veya ham tarayıcı
+-- bilgisi saklanmaz.
+CREATE TABLE IF NOT EXISTS oturumlar (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    zaman INTEGER NOT NULL,
+    cihaz TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oturumlar_musteri ON oturumlar(musteri_id, zaman);
+
+-- Döviz ve altın varlıkları. Miktar birimin yüzde biri cinsindendir (sent veya santigram).
+-- TL karşılığı defterden (DOVIZ_ALIS / DOVIZ_SATIS) geçer; döviz miktarı bu tabloda tutulur.
+CREATE TABLE IF NOT EXISTS doviz_hesaplari (
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    birim TEXT NOT NULL CHECK (birim IN ({_secenekler(DOVIZ_BIRIMLERI)})),
+    miktar INTEGER NOT NULL CHECK (miktar >= 0),
+    PRIMARY KEY (musteri_id, birim)
+);
+CREATE TABLE IF NOT EXISTS doviz_islemleri (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    birim TEXT NOT NULL CHECK (birim IN ({_secenekler(DOVIZ_BIRIMLERI)})),
+    yon TEXT NOT NULL CHECK (yon IN ('ALIS', 'SATIS')),
+    miktar INTEGER NOT NULL CHECK (miktar > 0),
+    kur_kurus INTEGER NOT NULL CHECK (kur_kurus > 0),
+    tl_kurus INTEGER NOT NULL CHECK (tl_kurus > 0),
+    islem_id INTEGER NOT NULL REFERENCES islemler(id),
+    zaman INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS doviz_islemleri_musteri ON doviz_islemleri(musteri_id, zaman);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

@@ -400,3 +400,85 @@ def bekleyen_islemler(db: sqlite3.Connection, musteri_id: int, onay_suresi_sn: i
                       "olusturma": s["olusturma"], "son_gecerlilik": son, "durum": durum, "islem_id": s["islem_id"],
                       "uyarilar": json.loads(s["uyarilar"])})
     return sonuc
+
+
+# Müşterinin bu ay otomatik yatırım izniyle yaptığı aktarımların toplamı. İade edilen
+# ve iptal edilen aktarımlar da sayılır; izin sınırı istenen para miktarını sınırlar.
+def bu_ayki_otomatik_aktarim(db: sqlite3.Connection, musteri_id: int, zaman: int) -> int:
+    ay_basi = int(istanbul_saati(zaman).replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
+    return db.execute("SELECT COALESCE(SUM(tutar_kurus), 0) FROM otomatik_aktarimlar WHERE musteri_id = ? AND zaman >= ?",
+                      (musteri_id, ay_basi)).fetchone()[0]
+
+
+def otomatik_izin(db: sqlite3.Connection, musteri_id: int) -> dict:
+    izin = db.execute("SELECT aylik_limit_kurus FROM otomatik_yatirim_izinleri WHERE musteri_id = ?", (musteri_id,)).fetchone()
+    return {"aylik_limit_kurus": izin[0] if izin else None,
+            "bu_ay_kullanilan_kurus": bu_ayki_otomatik_aktarim(db, musteri_id, simulasyon_zamani(db))}
+
+
+# Son girişler, en yenisi başta.
+def oturumlar(db: sqlite3.Connection, musteri_id: int, adet: int = 10) -> list[dict]:
+    return [dict(s) for s in db.execute("SELECT zaman, cihaz FROM oturumlar WHERE musteri_id = ? ORDER BY id DESC LIMIT ?",
+                                        (musteri_id, adet))]
+
+
+# Müşterinin döviz ve altın varlıkları ve son alış-satışları.
+def doviz_ozeti(db: sqlite3.Connection, musteri_id: int) -> dict:
+    varliklar = {s["birim"]: s["miktar"] for s in db.execute(
+        "SELECT birim, miktar FROM doviz_hesaplari WHERE musteri_id = ?", (musteri_id,))}
+    islemler = [dict(s) for s in db.execute(
+        "SELECT birim, yon, miktar, kur_kurus, tl_kurus, zaman FROM doviz_islemleri WHERE musteri_id = ?"
+        " ORDER BY id DESC LIMIT 20", (musteri_id,))]
+    return {"varliklar": varliklar, "islemler": islemler}
+
+
+# Müşteri profillerinin son 30 gündeki davranışı yan yana. Gelir, müşterinin vadesiz hesabına
+# başka bir müşteriden veya dışarıdan gelen paradır; harcama kartla, faturayla ve kirayla çıkan paradır.
+# Uyarı oranı, müşterinin başlattığı işlemlerin kaçta kaçının bir uyarı kuralına takıldığıdır.
+def musteri_gruplari(db: sqlite3.Connection) -> list[dict]:
+    simdi = simulasyon_zamani(db)
+    baslangic = simdi - 30 * GUN
+    gruplar = {s["profil"]: dict(s) for s in db.execute(
+        "SELECT m.profil, COUNT(*) AS musteri_sayisi, AVG(h.bakiye_kurus) AS ortalama_bakiye FROM musteriler m"
+        " JOIN hesaplar h ON h.musteri_id = m.id AND h.tur = 'VADESIZ'"
+        " WHERE m.ziyaretci_anahtar_ozeti IS NULL GROUP BY m.profil")}
+    gelir = {s[0]: s[1] for s in db.execute(
+        "SELECT m.profil, SUM(i.tutar_kurus) FROM islemler i JOIN hesaplar h ON h.id = i.alan_hesap_id AND h.tur = 'VADESIZ'"
+        " JOIN musteriler m ON m.id = h.musteri_id JOIN hesaplar g ON g.id = i.gonderen_hesap_id"
+        " WHERE i.zaman > ? AND i.karar <> 'RET' AND m.ziyaretci_anahtar_ozeti IS NULL"
+        " AND COALESCE(g.musteri_id, -1) <> h.musteri_id AND i.tur IN ('MAAS', 'HAVALE')"
+        " GROUP BY m.profil", (baslangic,))}
+    harcama = {}
+    uyari = {}
+    for s in db.execute(
+            "SELECT m.profil, SUM(CASE WHEN i.tur IN ('KART_HARCAMA', 'FATURA', 'KIRA') AND i.karar <> 'RET'"
+            " THEN i.tutar_kurus END), COUNT(*), SUM(i.karar = 'UYARI') FROM islemler i JOIN musteriler m ON m.id = i.musteri_id"
+            " WHERE i.zaman > ? AND m.ziyaretci_anahtar_ozeti IS NULL GROUP BY m.profil", (baslangic,)):
+        harcama[s[0]] = s[1] or 0
+        uyari[s[0]] = (s[3] or 0) / s[2] if s[2] else 0
+    sonuc = []
+    for profil, g in gruplar.items():
+        n = g["musteri_sayisi"]
+        sonuc.append({"profil": profil, "musteri_sayisi": n, "ortalama_bakiye_kurus": round(g["ortalama_bakiye"] or 0),
+                      "ortalama_gelir_kurus": round(gelir.get(profil, 0) / n), "ortalama_harcama_kurus": round(harcama.get(profil, 0) / n),
+                      "uyari_orani": round(uyari.get(profil, 0), 4)})
+    return sorted(sonuc, key=lambda s: s["profil"])
+
+
+# Son 30 günde her kuralın kaç işlemi yakaladığı, günün hangi saatlerinde çalıştığı ve kart
+# harcamalarında hangi iş yeri kategorilerinde yoğunlaştığı.
+def kural_raporu(db: sqlite3.Connection) -> list[dict]:
+    simdi = simulasyon_zamani(db)
+    kurallar: dict[str, dict] = {}
+    for s in db.execute(
+            "SELECT u.kural, u.seviye, i.zaman, y.kategori, i.tutar_kurus FROM uyarilar u JOIN islemler i ON i.id = u.islem_id"
+            " LEFT JOIN is_yerleri y ON y.id = i.is_yeri_id WHERE i.zaman > ?", (simdi - 30 * GUN,)):
+        k = kurallar.setdefault(s["kural"], {"kural": s["kural"], "adet": 0, "ret": 0, "uyari": 0, "tutar_kurus": 0,
+                                             "saatler": [0] * 24, "kategoriler": {}})
+        k["adet"] += 1
+        k["ret" if s["seviye"] == "RET" else "uyari"] += 1
+        k["tutar_kurus"] += s["tutar_kurus"]
+        k["saatler"][istanbul_saati(s["zaman"]).hour] += 1
+        if s["kategori"]:
+            k["kategoriler"][s["kategori"]] = k["kategoriler"].get(s["kategori"], 0) + 1
+    return sorted(kurallar.values(), key=lambda k: -k["adet"])

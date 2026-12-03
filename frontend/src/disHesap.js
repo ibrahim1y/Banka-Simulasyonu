@@ -21,6 +21,9 @@ export const MESAJ_TURLERI = Object.freeze({
   AKTARIM_SOR: 'AKTARIM_SOR', // "bu aktarımı işledin mi?"
   HAZIR: 'HAZIR', // platform açıldı ve mesaj bekliyor
   YANIT: 'YANIT',
+  // Yatırım platformundan bankaya gelen fiyat alarmı bildirimi ve otomatik para talebi mesaj türleri.
+  BILDIRIM: 'BILDIRIM',
+  PARA_TALEBI: 'PARA_TALEBI',
 });
 
 // Platformun bir aktarım için verebileceği durumlar.
@@ -68,6 +71,55 @@ export const yanitGecerliMi = (olay, beklenenKoken, kimlik) =>
   typeof olay.data.basarili === 'boolean';
 
 export const hazirMesajiMi = (olay, beklenenKoken) => platformdanMi(olay, beklenenKoken) && olay.data.tur === MESAJ_TURLERI.HAZIR;
+
+// Yatırım platformundan gelen fiyat alarmı ve otomatik para talebi mesajlarının doğrulama sınırları ve yardımcıları.
+const SEMBOL_DESENI = /^[A-Z0-9.]{1,12}$/;
+const OTOMATIK_EN_COK_KURUS = 10_000_000;
+const ACIKLAMA_EN_COK = 60;
+const gecerliKimlikMi = (kimlik) => typeof kimlik === 'string' && kimlik.trim().length > 0;
+const pozitifSayiMi = (deger) => typeof deger === 'number' && Number.isFinite(deger) && deger > 0;
+
+// Yatırım platformundan gelen fiyat alarmı bildirimi mesajının köken, protokol ve alan doğruluğunu denetler.
+export const bildirimMesajiMi = (olay, beklenenKoken) => {
+  if (!platformdanMi(olay, beklenenKoken) || olay.data.tur !== MESAJ_TURLERI.BILDIRIM || !gecerliKimlikMi(olay.data.kimlik)) {
+    return false;
+  }
+  const v = olay.data.veri;
+  return (
+    v !== null &&
+    typeof v === 'object' &&
+    v.tur === 'FIYAT_ALARMI' &&
+    typeof v.sembol === 'string' &&
+    SEMBOL_DESENI.test(v.sembol) &&
+    pozitifSayiMi(v.hedef) &&
+    pozitifSayiMi(v.fiyat) &&
+    (v.yon === 'UST' || v.yon === 'ALT')
+  );
+};
+
+// Yatırım platformundan gelen otomatik para talebi mesajının köken, tutar ve açıklama sınırlarını denetler.
+export const paraTalebiMesajiMi = (olay, beklenenKoken) => {
+  if (!platformdanMi(olay, beklenenKoken) || olay.data.tur !== MESAJ_TURLERI.PARA_TALEBI || !gecerliKimlikMi(olay.data.kimlik)) {
+    return false;
+  }
+  const v = olay.data.veri;
+  return (
+    v !== null &&
+    typeof v === 'object' &&
+    Number.isSafeInteger(v.tutarKurus) &&
+    v.tutarKurus > 0 &&
+    v.tutarKurus <= OTOMATIK_EN_COK_KURUS &&
+    (v.aciklama === undefined || (typeof v.aciklama === 'string' && v.aciklama.length <= ACIKLAMA_EN_COK)) &&
+    (v.talimatId === undefined || typeof v.talimatId === 'string')
+  );
+};
+
+// Bankadan yatırım platformuna gönderilecek yanıt mesajını protokol biçiminde oluşturur.
+export const yanitMesaji = (kimlik, basarili, veri = {}, hata) => {
+  const mesaj = { kaynak: BANKA_KAYNAGI, surum: PROTOKOL_SURUMU, tur: MESAJ_TURLERI.YANIT, kimlik, basarili, veri };
+  if (hata !== undefined) mesaj.hata = hata;
+  return mesaj;
+};
 
 // Bağlantının kurulamadığı veya yanıt alınamadığı durumlar. Aktarımın platformda işlenip işlenmediği bilinmez;
 // bu yüzden hiçbir para hareketi yapılmaz, aktarım bekler ve sonra sürdürülür.
@@ -125,7 +177,8 @@ export const platformBaglantisi = (koken = platformKokeni(), ortam = globalThis)
   return {
     // Çerçeveyi bağlar ve bağlantıyı kesen fonksiyonu döner. durumBildir(durum, hata): BEKLENIYOR, ACILIYOR, ACIK, HATA.
     // Çerçeve yeniden yüklenirse platform yeniden HAZIR der ve hesap yeniden açılır.
-    bagla: (eleman, hesap, durumBildir) => {
+    // Platformdan gelen bildirim ve para talebi olayları da aynı çerçeve dinleyicisi üzerinden iletilir.
+    bagla: (eleman, hesap, durumBildir, secenekler = {}) => {
       cerceve = eleman;
       acik = false;
       hazir = false;
@@ -147,11 +200,22 @@ export const platformBaglantisi = (koken = platformKokeni(), ortam = globalThis)
         }
       };
       const dinle = (olay) => {
-        if (olay.source !== eleman.contentWindow || !hazirMesajiMi(olay, koken)) return;
-        ortam.clearTimeout(sure);
-        hazir = true;
-        temaGonder();
-        hesabiAc();
+        if (olay.source !== eleman.contentWindow) return;
+        if (hazirMesajiMi(olay, koken)) {
+          ortam.clearTimeout(sure);
+          hazir = true;
+          temaGonder();
+          hesabiAc();
+          return;
+        }
+        // Hesap açıkken gelen doğrulanmış bildirim ve para talebi mesajları üst katmana aktarılır.
+        if (acik && bildirimMesajiMi(olay, koken)) {
+          secenekler.bildirimGelince?.(olay.data);
+          return;
+        }
+        if (acik && paraTalebiMesajiMi(olay, koken)) {
+          secenekler.paraTalebiGelince?.(olay.data);
+        }
       };
       const sure = ortam.setTimeout(() => durumBildir('HATA', 'Yatırım platformu açılmadı.'), HAZIR_SURESI_MS);
       ortam.addEventListener('message', dinle);
@@ -178,6 +242,10 @@ export const platformBaglantisi = (koken = platformKokeni(), ortam = globalThis)
     istek: async (tur, veri = {}) => {
       if (!acik) throw new BaglantiHatasi('Yatırım hesabı henüz açılmadı.');
       return sor(tur, veri, tur === MESAJ_TURLERI.PARA_CEK ? ONAY_SURESI_MS : YANIT_SURESI_MS);
+    },
+    // Platformun gönderdiği para talebine bankanın sonucunu yalnızca platformun kökenine iletir.
+    yanitGonder: (kimlik, basarili, veri = {}, hata) => {
+      if (cerceve && koken) cerceve.contentWindow.postMessage(yanitMesaji(kimlik, basarili, veri, hata), koken);
     },
   };
 };

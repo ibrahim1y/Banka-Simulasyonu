@@ -352,7 +352,8 @@ function KartlaOde({ ben, yenile }) {
   );
 }
 
-function BorcOde({ ben, yenile }) {
+// Kredi kartı borç ödeme formu Kartlar bölümünde de doğrudan kullanılabilmesi için dışa aktarıldı.
+export function BorcOde({ ben, yenile }) {
   const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
   const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
   const [tutar, setTutar] = useState('');

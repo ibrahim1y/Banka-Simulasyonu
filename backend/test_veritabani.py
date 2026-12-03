@@ -59,7 +59,9 @@ class SemaTestleri(unittest.TestCase):
              # Kategori bütçeleri.
              "butceler",
              # Onay bekleyen havaleler.
-             "bekleyen_islemler"},
+             "bekleyen_islemler",
+             # Otomatik yatırım izni, giriş geçmişi, döviz ve altın tabloları.
+             "otomatik_yatirim_izinleri", "otomatik_aktarimlar", "oturumlar", "doviz_hesaplari", "doviz_islemleri"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):
@@ -85,7 +87,8 @@ class SemaTestleri(unittest.TestCase):
     # Sürüm 3 dosyasında yeni hesap türünü kabul etmeyen CHECK kısıtı vardır, yükseltilmeden reddedilir.
     def test_surum_3_reddedilir(self):
         # Sürüm 4 de yeni türler yüzünden yükseltilemez; ikisi birlikte denenir.
-        for surum in (3, 4):
+        # Sürüm 5 ve 6 da yeni döviz işlem türleri yüzünden yükseltilemez.
+        for surum in (3, 4, 5, 6):
             self.db.execute(f"PRAGMA user_version = {surum}")
             with self.assertRaises(veritabani.SemaSurumuHatasi):
                 veritabani.semayi_kur(self.db)

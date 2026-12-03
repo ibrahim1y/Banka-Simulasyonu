@@ -42,6 +42,9 @@ export const ISLEM_TURLERI = {
   VADELI: 'Vadeli hesap',
   FAIZ: 'Faiz',
   STOPAJ: 'Stopaj',
+  // Döviz ve altın alım-satım hareketleri için işlem türü etiketleri.
+  DOVIZ_ALIS: 'Döviz / altın alışı',
+  DOVIZ_SATIS: 'Döviz / altın satışı',
 };
 
 // Kart türü kodlarının ekrandaki Türkçe etiketleri.

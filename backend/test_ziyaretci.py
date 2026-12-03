@@ -769,6 +769,84 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.assertEqual(self._havale(900_000 * TL)["karar"], "RET")
         self.assertEqual(self._al("/api/ben/bekleyen-islemler"), [])
 
+    # Otomatik aktarım izin olmadan yapılamaz ve aylık sınırı aşamaz; izin kaldırılınca durur.
+    def test_otomatik_yatirim_izni(self):
+        gonder = lambda tutar, kod=200: self._gonder(  # noqa: E731
+            "/api/ben/yatirim/gonder", {"kimlik": str(uuid.uuid4()), "tutar_kurus": tutar, "otomatik": True}, kod)
+        self.assertEqual(self._al("/api/ben/yatirim/otomatik-izin"), {"aylik_limit_kurus": None, "bu_ay_kullanilan_kurus": 0})
+        gonder(100 * TL, 422)
+        self._gonder("/api/ben/yatirim/otomatik-izin", {"aylik_limit_kurus": 500 * TL}, 204)
+        self.assertEqual(gonder(300 * TL)["durum"], "BEKLIYOR")
+        gonder(300 * TL, 422)
+        self.assertEqual(gonder(200 * TL)["durum"], "BEKLIYOR")
+        self.assertEqual(self._al("/api/ben/yatirim/otomatik-izin")["bu_ay_kullanilan_kurus"], 500 * TL)
+        # Elle yapılan aktarım sınıra sayılmaz.
+        self._gonder("/api/ben/yatirim/gonder", {"kimlik": str(uuid.uuid4()), "tutar_kurus": 100 * TL})
+        self._gonder("/api/ben/yatirim/otomatik-izin", {"aylik_limit_kurus": None}, 204)
+        gonder(1 * TL, 422)
+
+    # Alarm bildirimi müşterinin bildirimlerine düşer; bozuk sembol reddedilir.
+    def test_fiyat_alarmi_bildirimi(self):
+        self._gonder("/api/ben/bildirimler/fiyat-alarmi",
+                     {"sembol": "THYAO", "hedef_kurus": 31_050, "fiyat_kurus": 31_120, "yon": "UST"}, 204)
+        self._gonder("/api/ben/bildirimler/fiyat-alarmi",
+                     {"sembol": "<b>", "hedef_kurus": 1, "fiyat_kurus": 1, "yon": "UST"}, 422)
+        mesajlar = [b["mesaj"] for b in self._al("/api/ben/bildirimler")]
+        self.assertTrue(any(m.startswith("Fiyat alarmı: THYAO yükseldi") for m in mesajlar), mesajlar)
+
+    def test_fiyat_alarmi_gunluk_siniri(self):
+        govde = {"sembol": "ASELS", "hedef_kurus": 100, "fiyat_kurus": 99, "yon": "ALT"}
+        for _ in range(ziyaretci.GUNLUK_ALARM_BILDIRIMI):
+            self._gonder("/api/ben/bildirimler/fiyat-alarmi", govde, 204)
+        self._gonder("/api/ben/bildirimler/fiyat-alarmi", govde, 422)
+
+    # Aynı cihazdan yarım saat içindeki ikinci giriş yazılmaz; cihaz adı tarayıcı bilgisinden çıkar.
+    def test_giris_gecmisi(self):
+        krom = {**self.basliklar, "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36"}
+        telefon = {**self.basliklar, "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1"}
+        for basliklar in (krom, krom, telefon):
+            self.saat.zaman += 60
+            self.assertEqual(self.istemci.post("/api/ben/oturum", headers=basliklar).status_code, 204)
+        self.assertEqual([o["cihaz"] for o in self._al("/api/ben/oturumlar")], ["Safari · iOS", "Chrome · Windows"])
+        self.saat.zaman += 31 * 60
+        self.istemci.post("/api/ben/oturum", headers=krom)
+        self.assertEqual(len(self._al("/api/ben/oturumlar")), 3)
+
+    # Alışta satış kuru, satışta alış kuru kullanılır; eldeki miktardan fazlası satılamaz.
+    def test_doviz_alis_satis(self):
+        ozet = self._al("/api/ben/doviz")
+        usd = next(k for k in ozet["kurlar"] if k["birim"] == "USD")
+        self.assertLess(usd["alis_kurus"], usd["satis_kurus"])
+        self.assertEqual(len(usd["gecmis"]), 30)
+        once = self._bakiye(self.vadesiz["id"])
+        alis = self._gonder("/api/ben/doviz/al", {"birim": "USD", "miktar": 10_000})
+        self.assertEqual(alis["karar"], "ONAY")
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once - alis["tl_kurus"])
+        self._gonder("/api/ben/doviz/sat", {"birim": "USD", "miktar": 10_001}, 422)
+        satis = self._gonder("/api/ben/doviz/sat", {"birim": "USD", "miktar": 4_000})
+        self.assertLess(satis["kur_kurus"], alis["kur_kurus"])
+        ozet = self._al("/api/ben/doviz")
+        self.assertEqual(ozet["varliklar"], {"USD": 6_000})
+        self.assertEqual([i["yon"] for i in ozet["islemler"]], ["SATIS", "ALIS"])
+        self._gonder("/api/ben/doviz/al", {"birim": "EUR", "miktar": 1}, 422)  # 0,01 avronun karşılığı 1 TL'nin altında
+        self._gonder("/api/ben/doviz/al", {"birim": "USD", "miktar": 10_000_000}, 422)  # bakiye ve üst sınır
+        self._gonder("/api/ben/doviz/al", {"birim": "GBP", "miktar": 100}, 422)
+
+    def test_yeni_olaylar_yeniden_acilista_korunur(self):
+        self._gonder("/api/ben/yatirim/otomatik-izin", {"aylik_limit_kurus": 500 * TL}, 204)
+        self._gonder("/api/ben/yatirim/gonder", {"kimlik": str(uuid.uuid4()), "tutar_kurus": 300 * TL, "otomatik": True})
+        self._gonder("/api/ben/bildirimler/fiyat-alarmi",
+                     {"sembol": "THYAO", "hedef_kurus": 31_050, "fiyat_kurus": 31_120, "yon": "UST"}, 204)
+        self._gonder("/api/ben/oturum", None, 204)
+        self._gonder("/api/ben/doviz/al", {"birim": "XAU", "miktar": 250})
+        self._gonder("/api/ben/doviz/sat", {"birim": "XAU", "miktar": 100})
+        tablolar = ("otomatik_yatirim_izinleri", "otomatik_aktarimlar", "oturumlar", "doviz_hesaplari", "doviz_islemleri",
+                    "bildirimler")
+        once = _ozet(self.sim.db), [self.sim.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), [yeniden.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]), once)
+        self.sim = yeniden
+
 
 @unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "TEST_DATABASE_URL tanımlı değil")
 class PostgresGunlukTestleri(unittest.TestCase):

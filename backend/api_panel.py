@@ -137,6 +137,18 @@ class LabIstegi(BaseModel):
     ayarlar: dict[str, StrictInt] = Field(default_factory=dict, max_length=len(kural_laboratuvari.ALANLAR))
 
 
+# Müşteri profillerinin karşılaştırması.
+@router.get("/panel/musteri-gruplari")
+def get_musteri_gruplari(db=Depends(okuma_db)):
+    return sorgular.musteri_gruplari(db)
+
+
+# Kuralların son 30 günlük raporu.
+@router.get("/panel/kural-raporu")
+def get_kural_raporu(db=Depends(okuma_db)):
+    return sorgular.kural_raporu(db)
+
+
 @router.get("/panel/kural-laboratuvari")
 def get_kural_laboratuvari(sim=Depends(simulasyon)):
     return kural_laboratuvari.ayar_tanimlari(sim.motor.ayarlar)

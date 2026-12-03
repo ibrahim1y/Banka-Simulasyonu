@@ -1,8 +1,8 @@
 // Dış hesap protokolünün ve çerçeve bağlantısının testleri.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  BaglantiHatasi, MESAJ_TURLERI, PLATFORM_KAYNAGI, PROTOKOL_SURUMU, bagliMi, hazirMesajiMi, istekMesaji, platformBaglantisi, platformKokeni,
-  yanitGecerliMi, yatirimAnahtari,
+  BaglantiHatasi, MESAJ_TURLERI, PLATFORM_KAYNAGI, PROTOKOL_SURUMU, bagliMi, bildirimMesajiMi, hazirMesajiMi, istekMesaji, paraTalebiMesajiMi, platformBaglantisi, platformKokeni,
+  yanitGecerliMi, yanitMesaji, yatirimAnahtari,
 } from './disHesap.js';
 
 const KOKEN = 'https://yatirim.ornek.test';
@@ -60,6 +60,79 @@ describe('yanitGecerliMi', () => {
   it('hazır mesajını yanıttan ayırır', () => {
     expect(hazirMesajiMi(yanit({ tur: MESAJ_TURLERI.HAZIR }), KOKEN)).toBe(true);
     expect(hazirMesajiMi(yanit(), KOKEN)).toBe(false);
+  });
+});
+
+// Yatırım platformundan gelen fiyat alarmı bildirimi mesajlarının doğrulama testleri.
+describe('bildirimMesajiMi', () => {
+  const bildirim = (veriDegisen = {}, disDegisen = {}) => ({
+    origin: KOKEN,
+    data: {
+      kaynak: PLATFORM_KAYNAGI,
+      surum: PROTOKOL_SURUMU,
+      tur: MESAJ_TURLERI.BILDIRIM,
+      kimlik: 'b1',
+      veri: { tur: 'FIYAT_ALARMI', sembol: 'THYAO', hedef: 310.5, fiyat: 311.2, yon: 'UST', ...veriDegisen },
+      ...disDegisen,
+    },
+  });
+
+  it('geçerli fiyat alarmı bildirimini kabul eder', () => {
+    expect(bildirimMesajiMi(bildirim(), KOKEN)).toBe(true);
+    expect(bildirimMesajiMi(bildirim({ sembol: 'ASELS.E', yon: 'ALT', hedef: 50, fiyat: 49.5 }), KOKEN)).toBe(true);
+  });
+
+  it('hatalı köken, sembol, sayı veya yön içeren bildirimi reddeder', () => {
+    expect(bildirimMesajiMi({ ...bildirim(), origin: 'https://kotu.test' }, KOKEN)).toBe(false);
+    expect(bildirimMesajiMi(bildirim({}, { kimlik: '' }), KOKEN)).toBe(false);
+    expect(bildirimMesajiMi(bildirim({ tur: 'BASKA' }), KOKEN)).toBe(false);
+    expect(bildirimMesajiMi(bildirim({ sembol: 'thyao' }), KOKEN)).toBe(false);
+    expect(bildirimMesajiMi(bildirim({ sembol: 'COKUZUNSEMBOL1' }), KOKEN)).toBe(false);
+    expect(bildirimMesajiMi(bildirim({ hedef: 0 }), KOKEN)).toBe(false);
+    expect(bildirimMesajiMi(bildirim({ hedef: -10 }), KOKEN)).toBe(false);
+    expect(bildirimMesajiMi(bildirim({ fiyat: Number.POSITIVE_INFINITY }), KOKEN)).toBe(false);
+    expect(bildirimMesajiMi(bildirim({ fiyat: Number.NaN }), KOKEN)).toBe(false);
+    expect(bildirimMesajiMi(bildirim({ yon: 'YATAY' }), KOKEN)).toBe(false);
+  });
+});
+
+// Yatırım platformundan gelen otomatik para talebi mesajlarının doğrulama testleri.
+describe('paraTalebiMesajiMi', () => {
+  const talep = (veriDegisen = {}, disDegisen = {}) => ({
+    origin: KOKEN,
+    data: {
+      kaynak: PLATFORM_KAYNAGI,
+      surum: PROTOKOL_SURUMU,
+      tur: MESAJ_TURLERI.PARA_TALEBI,
+      kimlik: 't1',
+      veri: { tutarKurus: 50_000, aciklama: 'Düzenli yatırım: THYAO', talimatId: 'tal-1', ...veriDegisen },
+      ...disDegisen,
+    },
+  });
+
+  it('geçerli para talebini kabul eder', () => {
+    expect(paraTalebiMesajiMi(talep(), KOKEN)).toBe(true);
+    expect(paraTalebiMesajiMi(talep({ tutarKurus: 10_000_000, aciklama: 'a'.repeat(60) }), KOKEN)).toBe(true);
+  });
+
+  it('tutar sınırı dışındaki, uzun açıklamalı veya bozuk talebi reddeder', () => {
+    expect(paraTalebiMesajiMi({ ...talep(), origin: 'https://kotu.test' }, KOKEN)).toBe(false);
+    expect(paraTalebiMesajiMi(talep({}, { kimlik: '' }), KOKEN)).toBe(false);
+    expect(paraTalebiMesajiMi(talep({ tutarKurus: 0 }), KOKEN)).toBe(false);
+    expect(paraTalebiMesajiMi(talep({ tutarKurus: -500 }), KOKEN)).toBe(false);
+    expect(paraTalebiMesajiMi(talep({ tutarKurus: 100.5 }), KOKEN)).toBe(false);
+    expect(paraTalebiMesajiMi(talep({ tutarKurus: 10_000_001 }), KOKEN)).toBe(false);
+    expect(paraTalebiMesajiMi(talep({ aciklama: 'a'.repeat(61) }), KOKEN)).toBe(false);
+    expect(paraTalebiMesajiMi(talep({ aciklama: 123 }), KOKEN)).toBe(false);
+  });
+
+  it('banka yanıt mesajını protokol biçiminde oluşturur', () => {
+    expect(yanitMesaji('t1', true, { durum: 'GONDERILDI' })).toEqual({
+      kaynak: 'banka-simulasyonu', surum: 1, tur: 'YANIT', kimlik: 't1', basarili: true, veri: { durum: 'GONDERILDI' },
+    });
+    expect(yanitMesaji('t1', false, { durum: 'REDDEDILDI' }, 'Limit aşıldı')).toEqual({
+      kaynak: 'banka-simulasyonu', surum: 1, tur: 'YANIT', kimlik: 't1', basarili: false, veri: { durum: 'REDDEDILDI' }, hata: 'Limit aşıldı',
+    });
   });
 });
 
@@ -178,5 +251,31 @@ describe('platformBaglantisi', () => {
     expect((await kapanan).message).toMatch(/kapatıldı/);
     await expect(baglanti.istek(MESAJ_TURLERI.BAKIYE_SOR)).rejects.toThrow(/henüz açılmadı/);
     expect(dinleyiciler.size).toBe(0);
+  });
+
+  // Hesap açıkken gelen bildirim ve para talebi mesajlarının işleyicilere iletilmesini sınar.
+  it('hesap açıkken gelen geçerli bildirim ve para talebi mesajlarını iletir, yanıt gönderir', async () => {
+    kes();
+    const bildirimler = [];
+    const talepler = [];
+    kes = baglanti.bagla(cerceve, HESAP, (...d) => durumlar.push(d), {
+      bildirimGelince: (m) => bildirimler.push(m),
+      paraTalebiGelince: (m) => talepler.push(m),
+    });
+    // Hesap açılmadan gelen mesajlar yok sayılır.
+    yay({ tur: MESAJ_TURLERI.BILDIRIM, kimlik: 'b0', veri: { tur: 'FIYAT_ALARMI', sembol: 'THYAO', hedef: 100, fiyat: 101, yon: 'UST' } });
+    expect(bildirimler).toHaveLength(0);
+
+    await ac();
+    yay({ tur: MESAJ_TURLERI.BILDIRIM, kimlik: 'b1', veri: { tur: 'FIYAT_ALARMI', sembol: 'THYAO', hedef: 310.5, fiyat: 311.2, yon: 'UST' } });
+    yay({ tur: MESAJ_TURLERI.PARA_TALEBI, kimlik: 't1', veri: { tutarKurus: 50_000, aciklama: 'Düzenli yatırım: THYAO' } });
+    expect(bildirimler).toHaveLength(1);
+    expect(talepler).toHaveLength(1);
+
+    baglanti.yanitGonder('t1', true, { durum: 'GONDERILDI' });
+    expect(pencere.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tur: 'YANIT', kimlik: 't1', basarili: true, veri: { durum: 'GONDERILDI' } }),
+      KOKEN,
+    );
   });
 });

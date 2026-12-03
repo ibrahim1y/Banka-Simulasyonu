@@ -11,6 +11,9 @@ test('panel özet, grafikler ve listelerle açılır', async ({ page }) => {
   await expect(kutu(page, 'Son 30 günün işlem hacmi').locator('svg.recharts-surface').first()).toBeVisible();
   await expect(kutu(page, 'Canlı işlem akışı').getByText('Canlı', { exact: true })).toBeVisible();
   await expect(kutu(page, 'Canlı işlem akışı').getByRole('button').nth(1)).toBeVisible();
+  // Banka panelindeki yeni müşteri grupları ve kural raporu kartları doğrulanır.
+  await expect(kutu(page, 'Müşteri grupları')).toBeVisible();
+  await expect(kutu(page, 'Kural raporu')).toBeVisible();
   expect(hatalar).toEqual([]);
 });
 
@@ -52,7 +55,11 @@ test.describe('telefon genişliği', () => {
   test('sayfalar yatay taşmaz', async ({ page }) => {
     const genislik = () => page.evaluate(() => document.documentElement.scrollWidth);
     await musteriOlustur(page);
-    await expect(kutu(page, 'Hesap hareketleri')).toBeVisible();
+    // Özet bölümünde son hareketler kartı görünür ve mobil sekme şeridi sayfayı taşırmaz.
+    await expect(kutu(page, 'Son hareketler')).toBeVisible();
+    expect(await genislik()).toBeLessThanOrEqual(375);
+    await page.goto('/doviz');
+    await expect(kutu(page, 'Döviz ve altın al / sat')).toBeVisible();
     expect(await genislik()).toBeLessThanOrEqual(375);
     await page.goto('/panel');
     await expect(kutu(page, 'Canlı işlem akışı').getByRole('button').nth(1)).toBeVisible();

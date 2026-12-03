@@ -3,7 +3,13 @@ import { anahtar, expect, hazirOlmasiniBekle, kutu, musteriOlustur, test } from 
 
 test.beforeEach(({ request }) => hazirOlmasiniBekle(request));
 
+// Hesabım alt bölümleri arasında sol menüden geçiş yapan yardımcı.
+const bolumeGit = (page, ad) =>
+  page.getByRole('navigation', { name: 'Hesabım bölümleri' }).getByRole('link', { name: ad, exact: true }).click();
+
 const havale = async (page, tutar) => {
+  // İşlem formları Ödemeler bölümüne taşındığı için önce o bölüme geçilir.
+  await bolumeGit(page, 'Ödemeler');
   const form = kutu(page, 'İşlem yap');
   await form.getByLabel('Tutar (TL)').fill(tutar);
   await form.getByRole('button', { name: 'Gönder', exact: true }).click();
@@ -24,6 +30,8 @@ test('havale onaylanır, bakiye düşer ve panelde görünür', async ({ page })
   const isim = (await page.getByRole('heading', { level: 1 }).textContent()).replace('Merhaba, ', '').trim();
   await expect(await havale(page, '1.234,56')).toContainText('İşlem onaylandı.');
   await expect(page.getByText('₺23.765,44').first()).toBeVisible();
+  // Tüm hesap hareketleri Hesaplar bölümünde listelenir.
+  await bolumeGit(page, 'Hesaplar');
   await expect(kutu(page, 'Hesap hareketleri')).toContainText('₺1.234,56');
 
   await page.getByRole('link', { name: 'Banka Paneli' }).click();
@@ -39,11 +47,15 @@ test('bakiyeyi aşan havale reddedilir ve para hareket etmez', async ({ page }) 
   await expect(sonuc).toContainText('İşlem reddedildi.');
   await expect(sonuc).toContainText('Yetersiz bakiye');
   await expect(page.getByText('₺25.000,00').first()).toBeVisible();
+  // Reddedilen işlem kaydı Hesaplar bölümündeki hareket listesinde doğrulanır.
+  await bolumeGit(page, 'Hesaplar');
   await expect(kutu(page, 'Hesap hareketleri')).toContainText('Reddedildi');
 });
 
 test('geçersiz tutar sunucuya gönderilmeden uyarılır', async ({ page }) => {
   await musteriOlustur(page);
+  // İşlem yap kartı Ödemeler bölümündedir.
+  await bolumeGit(page, 'Ödemeler');
   const form = kutu(page, 'İşlem yap');
   let gonderildi = false;
   page.on('request', (istek) => {
@@ -57,27 +69,39 @@ test('geçersiz tutar sunucuya gönderilmeden uyarılır', async ({ page }) => {
 
 test('kapatılan kartla ödeme reddedilir, açılınca onaylanır', async ({ page }) => {
   await musteriOlustur(page);
+  // Kart kapatma/açma Kartlar bölümünde, kartla ödeme Ödemeler bölümünde yapılır.
+  await bolumeGit(page, 'Kartlar');
   const kartlar = kutu(page, 'Kartlarım');
+  await kartlar.getByRole('button', { name: 'Kartı kapat' }).first().click();
+  await expect(kartlar.getByText('Kullanıma kapalı')).toBeVisible();
+
+  await bolumeGit(page, 'Ödemeler');
   const form = kutu(page, 'İşlem yap');
   await form.getByRole('tab', { name: 'Kartla öde' }).click();
   await expect(form.getByLabel('İş yeri')).toBeEnabled();
-
-  await kartlar.getByRole('button', { name: 'Kartı kapat' }).first().click();
-  await expect(kartlar.getByText('Kullanıma kapalı')).toBeVisible();
   await form.getByLabel('Tutar (TL)').fill('50');
   await form.getByRole('button', { name: 'Öde', exact: true }).click();
   await expect(form.getByRole('status')).toContainText('Kart kullanıma kapalı');
 
+  await bolumeGit(page, 'Kartlar');
   await kartlar.getByRole('button', { name: 'Kartı aç' }).click();
   await expect(kartlar.getByText('Kullanıma kapalı')).toHaveCount(0);
+
+  await bolumeGit(page, 'Ödemeler');
+  await form.getByRole('tab', { name: 'Kartla öde' }).click();
+  await expect(form.getByLabel('İş yeri')).toBeEnabled();
   await form.getByLabel('Tutar (TL)').fill('50');
   await form.getByRole('button', { name: 'Öde', exact: true }).click();
   await expect(form.getByRole('status')).toContainText('İşlem onaylandı.');
+
+  await bolumeGit(page, 'Özet');
   await expect(page.getByText('₺24.950,00').first()).toBeVisible();
 });
 
 test('kredi kartı borcu oluşur ve ödenir', async ({ page }) => {
   await musteriOlustur(page);
+  // Kart harcaması ve kredi kartı borç ödemesi Ödemeler bölümünde yapılır.
+  await bolumeGit(page, 'Ödemeler');
   const form = kutu(page, 'İşlem yap');
   await form.getByRole('tab', { name: 'Kartla öde' }).click();
   await expect(form.getByLabel('İş yeri')).toBeEnabled();
@@ -115,4 +139,26 @@ test('sunucu hizmet veremezken anahtar silinmez, düzelince müşteri geri gelir
   await page.unroute('**/api/ben**', kapali);
   await page.getByRole('button', { name: 'Tekrar dene' }).click();
   await expect(page.getByRole('heading', { name: /^Merhaba, / })).toBeVisible();
+});
+
+// Hesabım alt bölümleri arası gezinme, giriş geçmişi ve döviz alışı uçtan uca sınanır.
+test('bölümler arasında gezinilir, giriş geçmişi ve döviz alışı çalışır', async ({ page }) => {
+  await musteriOlustur(page);
+
+  await bolumeGit(page, 'Hesaplar');
+  await expect(page.getByRole('heading', { name: 'Hesaplar ve hareketler', level: 1 })).toBeVisible();
+  await bolumeGit(page, 'Birikim');
+  await expect(page.getByRole('heading', { name: 'Birikim', level: 1 })).toBeVisible();
+  await bolumeGit(page, 'Güvenlik');
+  await expect(page.getByRole('heading', { name: 'Güvenlik', level: 1 })).toBeVisible();
+  await expect(kutu(page, 'Son girişler').getByText('Bu oturum')).toBeVisible();
+
+  await bolumeGit(page, 'Döviz ve Altın');
+  await expect(page.getByRole('heading', { name: 'Döviz ve Altın', level: 1 })).toBeVisible();
+  const islemKarti = kutu(page, 'Döviz ve altın al / sat');
+  await islemKarti.getByLabel(/Miktar/).fill('10');
+  await islemKarti.getByRole('button', { name: /Amerikan Doları al/ }).click();
+  await expect(islemKarti.getByRole('status').filter({ hasText: 'İşlem onaylandı.' })).toBeVisible();
+  await expect(kutu(page, 'Varlıklarım')).toContainText('10,00 dolar');
+  await expect(kutu(page, 'Son döviz işlemleri')).toContainText('10,00 dolar');
 });

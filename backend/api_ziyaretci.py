@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+import doviz
 import koruma
 import sorgular
 from api_panel import okuma_db, simulasyon
@@ -41,6 +42,27 @@ class KrediKartiOdemeIstegi(BaseModel):
 class AktarimIstegi(BaseModel):
     kimlik: str = Field(min_length=36, max_length=36)
     tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    # Platformun düzenli yatırım için istediği para otomatik izinle gönderilir.
+    otomatik: bool = False
+
+
+# Yatırım platformunda tetiklenen fiyat alarmı.
+class FiyatAlarmiIstegi(BaseModel):
+    sembol: str = Field(pattern=r"^[A-Z0-9.]{1,12}$")
+    hedef_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    fiyat_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    yon: Literal["UST", "ALT"]
+
+
+# aylik_limit_kurus boşsa izin kaldırılır.
+class OtomatikIzinIstegi(BaseModel):
+    aylik_limit_kurus: int | None = Field(default=None, gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+
+
+# miktar birimin yüzde biri cinsindendir (gram altında 0,01 gram).
+class DovizIstegi(BaseModel):
+    birim: Literal["USD", "EUR", "XAU"]
+    miktar: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
 
 
 class KartDurumuIstegi(BaseModel):
@@ -223,7 +245,24 @@ def get_yatirim(db=Depends(okuma_db), m: int = Depends(musteri)):
 
 @router.post("/ben/yatirim/gonder")
 def post_yatirim_gonder(istek: AktarimIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
-    return _aktarim_sonucu(_calistir(s.yatirim_gonder, m, istek.kimlik, istek.tutar_kurus))
+    return _aktarim_sonucu(_calistir(s.yatirim_gonder, m, istek.kimlik, istek.tutar_kurus, istek.otomatik))
+
+
+# Otomatik yatırım izni ve bu ay kullanılan kısmı.
+@router.get("/ben/yatirim/otomatik-izin")
+def get_otomatik_izin(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return sorgular.otomatik_izin(db, m)
+
+
+@router.post("/ben/yatirim/otomatik-izin", status_code=204)
+def post_otomatik_izin(istek: OtomatikIzinIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.otomatik_izin, m, istek.aylik_limit_kurus)
+
+
+# Platformdaki fiyat alarmı müşterinin bildirimlerine yazılır.
+@router.post("/ben/bildirimler/fiyat-alarmi", status_code=204)
+def post_fiyat_alarmi(istek: FiyatAlarmiIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.fiyat_alarmi, m, istek.sembol, istek.hedef_kurus, istek.fiyat_kurus, istek.yon)
 
 
 @router.post("/ben/yatirim/cek")
@@ -370,3 +409,46 @@ def post_bekleyen_onayla(bekleyen_id: int, m: int = Depends(musteri), s: Ziyaret
 @router.post("/ben/bekleyen-islemler/{bekleyen_id}/iptal", status_code=204)
 def post_bekleyen_iptal(bekleyen_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     _calistir(s.bekleyen_iptal, m, bekleyen_id)
+
+
+# Tarayıcı bilgisinden yalnızca tarayıcının ve işletim sisteminin adı alınır; sürüm ve adres saklanmaz.
+_TARAYICILAR = (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari"))
+_SISTEMLER = (("Android", "Android"), ("iPhone", "iOS"), ("iPad", "iPadOS"), ("Windows", "Windows"),
+              ("Mac OS X", "macOS"), ("Linux", "Linux"))
+
+
+def cihaz_adi(tarayici_bilgisi: str) -> str:
+    tarayici = next((ad for iz, ad in _TARAYICILAR if iz in tarayici_bilgisi), "Bilinmeyen tarayıcı")
+    sistem = next((ad for iz, ad in _SISTEMLER if iz in tarayici_bilgisi), "bilinmeyen sistem")
+    return f"{tarayici} · {sistem}"
+
+
+@router.post("/ben/oturum", status_code=204)
+def post_oturum(m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis),
+                user_agent: str = Header(default="", max_length=1000)):
+    _calistir(s.oturum, m, cihaz_adi(user_agent))
+
+
+@router.get("/ben/oturumlar")
+def get_oturumlar(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return sorgular.oturumlar(db, m)
+
+
+# Döviz ve altın kurları, müşterinin varlıkları ve alış-satış.
+@router.get("/ben/doviz")
+def get_doviz(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return {"kurlar": doviz.kur_tablosu(sorgular.simulasyon_zamani(db)), **sorgular.doviz_ozeti(db, m)}
+
+
+def _doviz_sonucu(yanit: dict) -> dict:
+    return {**_sonuc(yanit["sonuc"]), "kur_kurus": yanit["kur_kurus"], "tl_kurus": yanit["tl_kurus"]}
+
+
+@router.post("/ben/doviz/al")
+def post_doviz_al(istek: DovizIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _doviz_sonucu(_calistir(s.doviz_al, m, istek.birim, istek.miktar))
+
+
+@router.post("/ben/doviz/sat")
+def post_doviz_sat(istek: DovizIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _doviz_sonucu(_calistir(s.doviz_sat, m, istek.birim, istek.miktar))

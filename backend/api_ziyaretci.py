@@ -11,7 +11,7 @@ from api_panel import okuma_db, simulasyon
 from isimler import HAVALE_ACIKLAMALARI
 from islem_motoru import GecersizIstek, IslemSonucu
 from simulasyon import SimulasyonHazirDegil
-from ziyaretci import ZiyaretciServisi, anahtar_ozeti
+from ziyaretci import KART_LIMIT_ALT_SINIRI_KURUS, KART_LIMIT_UST_SINIRLARI, ZiyaretciServisi, anahtar_ozeti
 
 router = APIRouter(prefix="/api")
 
@@ -44,6 +44,12 @@ class AktarimIstegi(BaseModel):
 
 class KartDurumuIstegi(BaseModel):
     durum: Literal["AKTIF", "BLOKE"]
+
+
+# Verilmeyen alan değişmez. Limitin alt ve üst sınırını servis denetler.
+class KartAyariIstegi(BaseModel):
+    internet_izni: bool | None = None
+    gunluk_limit_kurus: int | None = Field(default=None, gt=0, le=EN_YUKSEK_TUTAR_KURUS)
 
 
 def ziyaretci_acik(sim=Depends(simulasyon)) -> None:
@@ -99,7 +105,15 @@ def get_ben(db=Depends(okuma_db), m: int = Depends(musteri)):
     detay["okunmamis_bildirim"] = db.execute(
         "SELECT COUNT(*) FROM bildirimler WHERE musteri_id = ? AND okundu = 0", (m,)).fetchone()[0]
     detay["havale_aciklamalari"] = list(HAVALE_ACIKLAMALARI)
+    # Arayüz kart limiti alanını bu aralıkla sınırlar.
+    detay["kart_limit_araligi"] = {"en_az_kurus": KART_LIMIT_ALT_SINIRI_KURUS, "en_cok_kurus": KART_LIMIT_UST_SINIRLARI}
     return detay
+
+
+# Aylık gelir-gider ve kategorilere göre harcamalar.
+@router.get("/ben/harcama-analizi")
+def get_harcama_analizi(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return sorgular.harcama_analizi(db, m)
 
 
 @router.get("/ben/hareketler")
@@ -166,3 +180,9 @@ def post_yatirim_vazgec(kimlik: str, m: int = Depends(musteri), s: ZiyaretciServ
 @router.post("/ben/kartlar/{kart_id}/durum", status_code=204)
 def post_kart_durumu(kart_id: int, istek: KartDurumuIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     _calistir(s.kart_durumu, m, kart_id, istek.durum)
+
+
+# Kartın internet alışverişi izni ve günlük limiti.
+@router.post("/ben/kartlar/{kart_id}/ayar", status_code=204)
+def post_kart_ayari(kart_id: int, istek: KartAyariIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.kart_ayari, m, kart_id, istek.internet_izni, istek.gunluk_limit_kurus)

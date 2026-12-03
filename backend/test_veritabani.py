@@ -49,12 +49,21 @@ class SemaTestleri(unittest.TestCase):
         self.assertEqual(
             tablolar,
             {"musteriler", "hesaplar", "kartlar", "is_yerleri", "tanidiklar", "islemler", "kayitlar", "uyarilar", "bildirimler",
-             "simulasyon_durumu", "yatirim_aktarimlari"},
+             "simulasyon_durumu", "yatirim_aktarimlari", "kart_ayarlari"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):
         self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], veritabani.SEMA_SURUMU)
         veritabani.semayi_kur(self.db)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM musteriler").fetchone()[0], 1)
+
+    # Yalnızca tablo ekleyen eski sürüm reddedilmez, eksik tablo eklenerek yükseltilir.
+    def test_eski_surum_yukseltilir(self):
+        self.db.execute("DROP TABLE kart_ayarlari")
+        self.db.execute("PRAGMA user_version = 2")
+        veritabani.semayi_kur(self.db)
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], veritabani.SEMA_SURUMU)
+        self.db.execute("SELECT * FROM kart_ayarlari")
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM musteriler").fetchone()[0], 1)
 
     def test_farkli_sema_surumu_reddedilir(self):

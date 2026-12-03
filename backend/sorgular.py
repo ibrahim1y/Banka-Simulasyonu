@@ -1,9 +1,10 @@
 # Arayüze veri hazırlayan okuma sorguları. Hepsi yalnızca okur; yazma işlem motorunun ve simülasyonun işidir.
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from islem_motoru import GUN
-from para import gun_baslangici
+from para import ISTANBUL, gun_baslangici, istanbul_saati
 
 # Bir işlemin listelerde gösterilmesi için gereken her şey tek sorguda toplanır.
 _ISLEM_SORGUSU = """
@@ -174,8 +175,10 @@ def musteri_detayi(db: sqlite3.Connection, musteri_id: int) -> dict | None:
         "SELECT id, numara, ad, tur, bakiye_kurus, alt_sinir_kurus, acilis FROM hesaplar WHERE musteri_id = ? ORDER BY id",
         (musteri_id,))]
     kartlar = [{**dict(s), "numara": kart_maskele(s["numara"])} for s in db.execute(
-        "SELECT id, hesap_id, tur, numara, son_kullanma, gunluk_limit_kurus, durum FROM kartlar"
-        " WHERE musteri_id = ? ORDER BY id", (musteri_id,))]
+        # Ayar satırı olmayan kart internet alışverişine açıktır.
+        "SELECT k.id, k.hesap_id, k.tur, k.numara, k.son_kullanma, k.gunluk_limit_kurus, k.durum,"
+        " COALESCE(a.internet_izni, 1) AS internet_izni FROM kartlar k LEFT JOIN kart_ayarlari a ON a.kart_id = k.id"
+        " WHERE k.musteri_id = ? ORDER BY k.id", (musteri_id,))]
     tanidiklar = [dict(s) for s in db.execute(
         "SELECT m.id, m.ad, m.soyad, t.iliski, h.numara AS hesap_no FROM tanidiklar t"
         " JOIN musteriler m ON m.id = t.tanidik_id JOIN hesaplar h ON h.musteri_id = m.id AND h.tur = 'VADESIZ'"
@@ -203,3 +206,75 @@ def bildirimler(db: sqlite3.Connection, musteri_id: int, adet: int = 30) -> list
     return [dict(s) for s in db.execute(
         "SELECT id, islem_id, zaman, mesaj, okundu FROM bildirimler WHERE musteri_id = ? ORDER BY id DESC LIMIT ?",
         (musteri_id, adet))]
+
+
+# Müşterinin kendi parasının nereye gittiği. Yalnızca müşteriyle dışarısı arasındaki para sayılır:
+# kart borcu ödemesi gibi kendi hesapları arasındaki hareketler, açılış bakiyesi ve yatırım hesabıyla aktarımlar
+# gelir ya da gider değildir. Kredi kartıyla yapılan harcama, ödendiği gün değil harcandığı gün gider sayılır.
+GIDER_TURLERI = ("KART_HARCAMA", "HAVALE", "FATURA", "KIRA")
+GELIR_TURLERI = ("MAAS", "HAVALE")
+
+
+def _ay_baslangici(yil: int, ay: int) -> int:
+    return int(datetime(yil, ay, 1, tzinfo=ISTANBUL).timestamp())
+
+
+def _onceki_ay(yil: int, ay: int) -> tuple[int, int]:
+    return (yil - 1, 12) if ay == 1 else (yil, ay - 1)
+
+
+def harcama_analizi(db: sqlite3.Connection, musteri_id: int, ay_sayisi: int = 6) -> dict:
+    """Son aylardaki gelir ve gider toplamları, bu ayın ve geçen ayın kategorilere göre giderleri.
+    Aylar İstanbul saatine göredir; müşterinin açıldığı aydan önceki aylar listelenmez."""
+    simdi = simulasyon_zamani(db)
+    yerel = istanbul_saati(simdi)
+    aylar = [(yerel.year, yerel.month)]
+    for _ in range(ay_sayisi - 1):
+        aylar.insert(0, _onceki_ay(*aylar[0]))
+    olusturma = db.execute("SELECT olusturma FROM musteriler WHERE id = ?", (musteri_id,)).fetchone()[0]
+    acilis = istanbul_saati(olusturma)
+    aylar = [a for a in aylar if a >= (acilis.year, acilis.month)] or [aylar[-1]]
+    baslangiclar = [_ay_baslangici(*a) for a in aylar]
+
+    hesaplar = {s[0] for s in db.execute("SELECT id FROM hesaplar WHERE musteri_id = ?", (musteri_id,))}
+    yer = ",".join("?" * len(hesaplar))
+    satirlar = db.execute(
+        "SELECT i.zaman, i.tur, i.tutar_kurus, i.gonderen_hesap_id, i.alan_hesap_id, y.kategori FROM islemler i"
+        " LEFT JOIN is_yerleri y ON y.id = i.is_yeri_id"
+        f" WHERE (i.gonderen_hesap_id IN ({yer}) OR i.alan_hesap_id IN ({yer})) AND i.karar <> 'RET' AND i.zaman >= ?",
+        [*hesaplar, *hesaplar, _ay_baslangici(*_onceki_ay(*aylar[0]))]).fetchall()
+
+    ozet = {b: {"gelir_kurus": 0, "gider_kurus": 0} for b in baslangiclar}
+    bu_ay, gecen_ay = baslangiclar[-1], _ay_baslangici(*_onceki_ay(*aylar[-1]))
+    # Ay bitmeden geçen ayın tamamıyla karşılaştırmak yanıltır; geçen ayın aynı gününe kadarki gideri ayrıca toplanır.
+    ayni_donem_sonu = min(gecen_ay + (simdi - bu_ay), bu_ay)
+    gecen_ay_ayni_donem = 0
+    kategoriler: dict[str, dict] = {}
+    for s in satirlar:
+        giden = s["gonderen_hesap_id"] in hesaplar and s["alan_hesap_id"] not in hesaplar
+        gelen = s["alan_hesap_id"] in hesaplar and s["gonderen_hesap_id"] not in hesaplar
+        y = istanbul_saati(s["zaman"])
+        ay = _ay_baslangici(y.year, y.month)
+        if giden and s["tur"] in GIDER_TURLERI:
+            if ay in ozet:
+                ozet[ay]["gider_kurus"] += s["tutar_kurus"]
+            if ay == gecen_ay and s["zaman"] <= ayni_donem_sonu:
+                gecen_ay_ayni_donem += s["tutar_kurus"]
+            if ay in (bu_ay, gecen_ay):
+                # İş yeri bilinmeyen kart harcaması "DIGER" grubuna girer.
+                kategori = (s["kategori"] or "DIGER") if s["tur"] == "KART_HARCAMA" else s["tur"]
+                k = kategoriler.setdefault(kategori, {"kategori": kategori, "bu_ay_kurus": 0, "gecen_ay_kurus": 0, "adet": 0})
+                if ay == bu_ay:
+                    k["bu_ay_kurus"] += s["tutar_kurus"]
+                    k["adet"] += 1
+                else:
+                    k["gecen_ay_kurus"] += s["tutar_kurus"]
+        elif gelen and s["tur"] in GELIR_TURLERI and ay in ozet:
+            ozet[ay]["gelir_kurus"] += s["tutar_kurus"]
+
+    return {
+        "simulasyon_zamani": simdi,
+        "aylar": [{"baslangic": b, **ozet[b]} for b in baslangiclar],
+        "gecen_ay_ayni_donem_gider_kurus": gecen_ay_ayni_donem,
+        "kategoriler": sorted(kategoriler.values(), key=lambda k: (-k["bu_ay_kurus"], -k["gecen_ay_kurus"], k["kategori"])),
+    }

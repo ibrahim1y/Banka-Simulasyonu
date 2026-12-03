@@ -41,12 +41,16 @@ export const KATEGORILER = {
   FATURA: 'Fatura',
 };
 
+// Harcama analizindeki gider grupları. Kart harcamaları iş yerinin kategorisine, diğerleri türüne göre gruplanır.
+export const HARCAMA_GRUPLARI = { ...KATEGORILER, KIRA: 'Kira', HAVALE: 'Giden havale', DIGER: 'Diğer' };
+
 export const KURALLAR = {
   YETERSIZ_BAKIYE: 'Yetersiz bakiye',
   KREDI_LIMITI: 'Kredi kartı limiti',
   KART_BLOKE: 'Kapalı kart',
   KART_SURESI_DOLMUS: 'Süresi dolmuş kart',
   KART_GUNLUK_LIMIT: 'Kart günlük limiti',
+  KART_INTERNET_KAPALI: 'Kart internete kapalı',
   HAVALE_GUNLUK_LIMIT: 'Havale günlük limiti',
   YATIRIM_ISLEM_LIMITI: 'Aktarım işlem limiti',
   YATIRIM_GUNLUK_LIMIT: 'Aktarım günlük limiti',

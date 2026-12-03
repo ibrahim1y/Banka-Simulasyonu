@@ -177,6 +177,9 @@ class IslemMotoru:
                 sonuclar.append(KuralSonucu("KART_BLOKE", "RET", "Kart kullanıma kapalı"))
             if kart["son_kullanma"] < istanbul_saati(istek.zaman).strftime("%Y-%m"):
                 sonuclar.append(KuralSonucu("KART_SURESI_DOLMUS", "RET", "Kartın kullanım süresi dolmuş"))
+            # Müşteri kartını internet alışverişine kapattıysa e-ticaret harcaması reddedilir.
+            if self._internet_kapali(kart["id"]) and self._kategori(istek.is_yeri_id) == "E_TICARET":
+                sonuclar.append(KuralSonucu("KART_INTERNET_KAPALI", "RET", "Kart internet alışverişine kapalı"))
             harcanan = self._bugunku_toplam("kart_id", kart["id"], "KART_HARCAMA", istek.zaman)
             if harcanan + istek.tutar_kurus > kart["gunluk_limit_kurus"]:
                 kalan = max(kart["gunluk_limit_kurus"] - harcanan, 0)
@@ -191,6 +194,17 @@ class IslemMotoru:
                 sonuclar.append(KuralSonucu(
                     "HAVALE_GUNLUK_LIMIT", "RET", f"Günlük havale limiti aşılıyor (kalan: {kurus_bicimle(kalan)})"))
         return sonuclar
+
+    # Kart ayarı satırı yoksa kart internet alışverişine açıktır.
+    def _internet_kapali(self, kart_id: int) -> bool:
+        satir = self.db.execute("SELECT internet_izni FROM kart_ayarlari WHERE kart_id = ?", (kart_id,)).fetchone()
+        return satir is not None and not satir[0]
+
+    def _kategori(self, is_yeri_id: int | None) -> str | None:
+        if is_yeri_id is None:
+            return None
+        satir = self.db.execute("SELECT kategori FROM is_yerleri WHERE id = ?", (is_yeri_id,)).fetchone()
+        return satir[0] if satir else None
 
     def _bugunku_toplam(self, sutun: str, deger: int, tur: str, zaman: int) -> int:
         """İstanbul saatine göre aynı gün içinde gerçekleşen (reddedilmemiş) işlemlerin toplamı."""

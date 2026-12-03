@@ -15,7 +15,7 @@ import secrets
 
 from isimler import ERKEK_ADLARI, HAVALE_ACIKLAMALARI, KADIN_ADLARI, SEHIRLER, SOYADLARI
 from islem_motoru import GecersizIstek, IslemIstegi, IslemSonucu
-from para import istanbul_saati
+from para import istanbul_saati, kurus_bicimle
 from simulasyon import Simulasyon
 from uretici import _agirlikli, _ay_ekle, _rng, hesap_ac, kart_ekle, sistem_hesabi
 
@@ -28,6 +28,9 @@ EN_FAZLA_ZIYARETCI = 5_000
 # Yatırım platformundaki parayı temsil eden sistem hesabı. İlk aktarımda açılır; baştan açılsaydı daha önce açılmış
 # ziyaretçi hesaplarının kimlikleri kayar ve olay günlüğündeki işlemler yanlış hesapları gösterirdi.
 YATIRIM_HESABI = "Yatırım Platformu"
+# Müşterinin kendi kartına koyabileceği günlük limitin aralığı. Üst sınırı banka belirler.
+KART_LIMIT_ALT_SINIRI_KURUS = 100_00
+KART_LIMIT_UST_SINIRLARI = {"BANKA": BANKA_KARTI_LIMITI_KURUS, "KREDI": KREDI_LIMITI_KURUS}
 AKTARIM_KIMLIGI = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -51,6 +54,7 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("KART_HARCAMA", self._kart_harcamasi)
         sim.ziyaretci_olayi_tanimla("KREDI_KARTI_ODEME", self._kredi_karti_odemesi)
         sim.ziyaretci_olayi_tanimla("KART_DURUMU", self._kart_durumu)
+        sim.ziyaretci_olayi_tanimla("KART_AYARI", self._kart_ayari)
         # Yatırım platformuyla aktarımlar.
         sim.ziyaretci_olayi_tanimla("YATIRIM_GONDER", self._yatirim_gonder)
         sim.ziyaretci_olayi_tanimla("YATIRIM_CEK", self._yatirim_cek)
@@ -84,6 +88,11 @@ class ZiyaretciServisi:
 
     def kart_durumu(self, musteri_id: int, kart_id: int, durum: str) -> None:
         self.sim.ziyaretci_olayi("KART_DURUMU", {"musteri_id": musteri_id, "kart_id": kart_id, "durum": durum})
+
+    # Verilmeyen ayar (None) değişmez.
+    def kart_ayari(self, musteri_id: int, kart_id: int, internet_izni: bool | None, gunluk_limit_kurus: int | None) -> None:
+        self.sim.ziyaretci_olayi("KART_AYARI", {"musteri_id": musteri_id, "kart_id": kart_id, "internet_izni": internet_izni,
+                                                "gunluk_limit_kurus": gunluk_limit_kurus})
 
     def bildirimler_okundu(self, musteri_id: int) -> None:
         self.sim.ziyaretci_olayi("BILDIRIMLER_OKUNDU", {"musteri_id": musteri_id})
@@ -281,6 +290,31 @@ class ZiyaretciServisi:
             mesaj = "Kartınız kullanıma kapatıldı." if veri["durum"] == "BLOKE" else "Kartınız yeniden kullanıma açıldı."
             self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
                             (veri["musteri_id"], zaman, mesaj))
+
+    # Kartın internet alışverişi izni ve günlük limiti. Her değişiklik müşteriye bildirilir.
+    def _kart_ayari(self, zaman: int, veri: dict) -> None:
+        kart = self.db.execute("SELECT tur, gunluk_limit_kurus FROM kartlar WHERE id = ? AND musteri_id = ?",
+                               (veri["kart_id"], veri["musteri_id"])).fetchone()
+        if kart is None:
+            raise GecersizIstek("Kart bulunamadı")
+        limit, izin = veri.get("gunluk_limit_kurus"), veri.get("internet_izni")
+        ust = KART_LIMIT_UST_SINIRLARI[kart["tur"]]
+        if limit is not None and not KART_LIMIT_ALT_SINIRI_KURUS <= limit <= ust:
+            raise GecersizIstek(f"Günlük limit {kurus_bicimle(KART_LIMIT_ALT_SINIRI_KURUS)} ile {kurus_bicimle(ust)} arasında olmalı")
+        onceki = self.db.execute("SELECT internet_izni FROM kart_ayarlari WHERE kart_id = ?", (veri["kart_id"],)).fetchone()
+        onceki_izin = True if onceki is None else bool(onceki[0])
+        mesajlar = []
+        with self.db:
+            if izin is not None and bool(izin) != onceki_izin:
+                self.db.execute("INSERT INTO kart_ayarlari (kart_id, internet_izni) VALUES (?, ?)"
+                                " ON CONFLICT (kart_id) DO UPDATE SET internet_izni = excluded.internet_izni",
+                                (veri["kart_id"], int(bool(izin))))
+                mesajlar.append("Kartınız internet alışverişine açıldı." if izin else "Kartınız internet alışverişine kapatıldı.")
+            if limit is not None and limit != kart["gunluk_limit_kurus"]:
+                self.db.execute("UPDATE kartlar SET gunluk_limit_kurus = ? WHERE id = ?", (limit, veri["kart_id"]))
+                mesajlar.append(f"Kartınızın günlük harcama limiti {kurus_bicimle(limit)} olarak değiştirildi.")
+            self.db.executemany("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                                [(veri["musteri_id"], zaman, m) for m in mesajlar])
 
     def _bildirimler_okundu(self, zaman: int, veri: dict) -> None:
         with self.db:

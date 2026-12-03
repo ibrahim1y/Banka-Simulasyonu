@@ -4,6 +4,7 @@ import { ApiHatasi, anahtariOku, anahtariYaz, apiAl, apiGonder } from '../api.js
 import { PROFILLER, etiket, yenileriBasaEkle } from '../bicim.js';
 import { HataKutusu, Kutu, Yukleniyor } from '../bilesenler/ortak.jsx';
 import Bildirimler from './hesabim/Bildirimler.jsx';
+import HarcamaAnalizi from './hesabim/HarcamaAnalizi.jsx';
 import Hareketler from './hesabim/Hareketler.jsx';
 import { KrediOzeti, VadesizBakiye } from './hesabim/Hesaplarim.jsx';
 import HosGeldin from './hesabim/HosGeldin.jsx';
@@ -14,7 +15,8 @@ const SAYFA = 30;
 // Simülasyondaki diğer müşteriler zaman zaman para gönderdiği için sayfa arada bir yenilenir.
 const YENILEME_ARALIGI_MS = 15_000;
 
-const getir = () => Promise.all([apiAl('/api/ben'), apiAl(`/api/ben/hareketler?adet=${SAYFA}`)]);
+// Harcama analizi de sayfayla birlikte yenilenir.
+const getir = () => Promise.all([apiAl('/api/ben'), apiAl(`/api/ben/hareketler?adet=${SAYFA}`), apiAl('/api/ben/harcama-analizi')]);
 
 // Bakiyenin altındaki hızlı işlemler. İlk üçü aşağıdaki formun ilgili sekmesini açar.
 const HIZLI_ISLEMLER = [
@@ -38,6 +40,7 @@ export default function Hesabim() {
   const [anahtar, setAnahtar] = useState(anahtariOku);
   const [ben, setBen] = useState(null);
   const [hareketler, setHareketler] = useState([]);
+  const [analiz, setAnaliz] = useState(null);
   const [sonaGelindi, setSonaGelindi] = useState(false);
   const [eskilerYukleniyor, setEskilerYukleniyor] = useState(false);
   const [hata, setHata] = useState(null);
@@ -46,8 +49,9 @@ export default function Hesabim() {
   const [sekme, setSekme] = useState('havale');
   const formlar = useRef(null);
 
-  const uygula = useCallback(([yeniBen, ilkSayfa]) => {
+  const uygula = useCallback(([yeniBen, ilkSayfa, yeniAnaliz]) => {
     setBen(yeniBen);
+    setAnaliz(yeniAnaliz);
     setHareketler((onceki) => yenileriBasaEkle(onceki, ilkSayfa));
     if (ilkSayfa.length < SAYFA) setSonaGelindi(true);
     setHata(null);
@@ -165,6 +169,7 @@ export default function Hesabim() {
           <div ref={formlar}>
             <IslemFormlari ben={ben} yenile={yenile} sekme={sekme} setSekme={setSekme} />
           </div>
+          <HarcamaAnalizi analiz={analiz} />
           <Hareketler
             hareketler={hareketler}
             musteriId={ben.id}
@@ -174,7 +179,7 @@ export default function Hesabim() {
           />
         </div>
         <div className="min-w-0 space-y-5">
-          <Kartlarim kartlar={ben.kartlar} yenile={yenile} />
+          <Kartlarim kartlar={ben.kartlar} limitAraligi={ben.kart_limit_araligi} yenile={yenile} />
           {kredi && <KrediOzeti hesap={kredi} />}
           {/* Yatırım hesabının kendi sayfası var. */}
           <Kutu baslik="Yatırım hesabı">

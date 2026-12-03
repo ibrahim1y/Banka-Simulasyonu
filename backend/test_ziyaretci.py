@@ -149,6 +149,66 @@ class ZiyaretciTestleri(unittest.TestCase):
         self._gonder(f"/api/ben/kartlar/{self.banka_karti['id']}/durum", {"durum": "AKTIF"}, 204)
         self.assertEqual(self._gonder("/api/ben/kart-harcama", govde)["karar"], "ONAY")
 
+    # Kartın internet alışverişi izni ve günlük limiti.
+    def test_kart_internet_izni(self):
+        e_ticaret = self._al("/api/is-yerleri?kategori=E_TICARET")[0]
+        kart = self.banka_karti["id"]
+        harca = lambda yer: self._gonder("/api/ben/kart-harcama", {"kart_id": kart, "is_yeri_id": yer["id"], "tutar_kurus": 50 * TL})
+        self._gonder(f"/api/ben/kartlar/{kart}/ayar", {"internet_izni": False}, kod=204)
+        self.assertEqual(self._al("/api/ben")["kartlar"][0]["internet_izni"], 0)
+        sonuc = harca(e_ticaret)
+        self.assertEqual((sonuc["karar"], sonuc["kural_sonuclari"][0]["kural"]), ("RET", "KART_INTERNET_KAPALI"))
+        self.assertEqual(harca(self.market)["karar"], "ONAY")  # mağazada kullanılabilir
+        self._gonder(f"/api/ben/kartlar/{kart}/ayar", {"internet_izni": True}, kod=204)
+        self.assertEqual(harca(e_ticaret)["karar"], "ONAY")
+        mesajlar = [b["mesaj"] for b in self._al("/api/ben/bildirimler")]
+        self.assertIn("Kartınız internet alışverişine kapatıldı.", mesajlar)
+        self.assertIn("Kartınız internet alışverişine açıldı.", mesajlar)
+
+    def test_kart_gunluk_limiti_musteri_tarafindan_degistirilir(self):
+        kart = self.banka_karti["id"]
+        self._gonder(f"/api/ben/kartlar/{kart}/ayar", {"gunluk_limit_kurus": 500 * TL}, kod=204)
+        self.assertEqual(self._al("/api/ben")["kartlar"][0]["gunluk_limit_kurus"], 500 * TL)
+        sonuc = self._gonder("/api/ben/kart-harcama", {"kart_id": kart, "is_yeri_id": self.market["id"], "tutar_kurus": 600 * TL})
+        self.assertEqual(sonuc["kural_sonuclari"][0]["kural"], "KART_GUNLUK_LIMIT")
+        # Banka üst sınırının üstü, alt sınırın altı ve başkasının kartı kabul edilmez.
+        self._gonder(f"/api/ben/kartlar/{kart}/ayar", {"gunluk_limit_kurus": ziyaretci.BANKA_KARTI_LIMITI_KURUS + 1}, kod=422)
+        self._gonder(f"/api/ben/kartlar/{kart}/ayar", {"gunluk_limit_kurus": 99 * TL}, kod=422)
+        baska = self.sim.db.execute("SELECT id FROM kartlar WHERE musteri_id <> ? LIMIT 1", (self.ben["id"],)).fetchone()[0]
+        self._gonder(f"/api/ben/kartlar/{baska}/ayar", {"internet_izni": False}, kod=422)
+        self.assertEqual(self._al("/api/ben")["kart_limit_araligi"]["en_az_kurus"], 100 * TL)
+
+    def test_kart_ayarlari_yeniden_acilista_korunur(self):
+        kart = self.banka_karti["id"]
+        self._gonder(f"/api/ben/kartlar/{kart}/ayar", {"internet_izni": False, "gunluk_limit_kurus": 700 * TL}, kod=204)
+        sim = self._sunucu(self.gunluk_deposu, self.saat)
+        satir = sim.db.execute("SELECT k.gunluk_limit_kurus, a.internet_izni FROM kartlar k JOIN kart_ayarlari a ON a.kart_id = k.id"
+                               " WHERE k.id = ?", (kart,)).fetchone()
+        self.assertEqual(tuple(satir), (700 * TL, 0))
+
+    # Harcama analizi yalnızca dışarıya giden ve dışarıdan gelen parayı sayar.
+    def test_harcama_analizi(self):
+        self._gonder("/api/ben/kart-harcama", {"kart_id": self.kredi_karti["id"], "is_yeri_id": self.market["id"], "tutar_kurus": 300 * TL})
+        self._gonder("/api/ben/kart-harcama", {"kart_id": self.banka_karti["id"], "is_yeri_id": self.market["id"], "tutar_kurus": 200 * TL})
+        self._havale(1_000 * TL)
+        self._gonder("/api/ben/kredi-karti-odeme", {"tutar_kurus": 300 * TL})  # kendi hesapları arası, gider değil
+        self._havale(90_000 * TL)  # reddedilen işlem sayılmaz
+        analiz = self._al("/api/ben/harcama-analizi")
+        bu_ay = analiz["aylar"][-1]
+        self.assertEqual(bu_ay["gider_kurus"], 1_500 * TL)
+        kategoriler = {k["kategori"]: k for k in analiz["kategoriler"]}
+        self.assertEqual(kategoriler["MARKET"]["bu_ay_kurus"], 500 * TL)
+        self.assertEqual(kategoriler["MARKET"]["adet"], 2)
+        self.assertEqual(kategoriler["HAVALE"]["bu_ay_kurus"], 1_000 * TL)
+        self.assertNotIn("KREDI_KARTI_ODEME", kategoriler)
+        self.assertEqual(analiz["gecen_ay_ayni_donem_gider_kurus"], 0)  # müşteri bu ay açıldı
+        # Açılış bakiyesi gelir değildir; yeni müşterinin geçmiş ayları listelenmez.
+        self.assertEqual(len(analiz["aylar"]), 1)
+        gelen = self.sim.db.execute(
+            "SELECT COALESCE(SUM(i.tutar_kurus), 0) FROM islemler i JOIN hesaplar h ON h.id = i.alan_hesap_id"
+            " WHERE h.musteri_id = ? AND i.tur IN ('MAAS', 'HAVALE') AND i.karar <> 'RET'", (self.ben["id"],)).fetchone()[0]
+        self.assertEqual(bu_ay["gelir_kurus"], gelen)
+
     def test_baskasinin_kartiyla_harcama_yapilamaz(self):
         baska_kart = self.sim.db.execute("SELECT id FROM kartlar WHERE musteri_id = 1").fetchone()[0]
         self._gonder("/api/ben/kart-harcama", {"kart_id": baska_kart, "is_yeri_id": self.market["id"], "tutar_kurus": 100}, 422)

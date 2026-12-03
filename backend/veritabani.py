@@ -11,7 +11,9 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 2
+SEMA_SURUMU = 3
+# Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
+YUKSELTILEBILIR_SURUMLER = (2,)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -80,6 +82,13 @@ CREATE TABLE IF NOT EXISTS kartlar (
     durum TEXT NOT NULL DEFAULT 'AKTIF' CHECK (durum IN ({_secenekler(KART_DURUMLARI)}))
 );
 CREATE INDEX IF NOT EXISTS kartlar_musteri ON kartlar(musteri_id);
+
+-- Müşterinin kartı için seçtiği ayarlar. Satırı olmayan kart varsayılan ayarlarla çalışır
+-- (internet alışverişine açık). Günlük limit kartlar tablosunda durur.
+CREATE TABLE IF NOT EXISTS kart_ayarlari (
+    kart_id INTEGER PRIMARY KEY REFERENCES kartlar(id),
+    internet_izni INTEGER NOT NULL DEFAULT 1 CHECK (internet_izni IN (0, 1))
+);
 
 -- Kurgusal iş yerleri. Kartla yapılan harcamalar bu iş yerlerinin hesaplarına gider.
 CREATE TABLE IF NOT EXISTS is_yerleri (
@@ -208,7 +217,7 @@ def baglan(yol: str | Path = ":memory:") -> sqlite3.Connection:
 def semayi_kur(baglanti: sqlite3.Connection) -> None:
     """Tablolar yoksa oluşturur. Birden fazla kez çağrılması zararsızdır."""
     surum = baglanti.execute("PRAGMA user_version").fetchone()[0]
-    if surum not in (0, SEMA_SURUMU):
+    if surum not in (0, SEMA_SURUMU, *YUKSELTILEBILIR_SURUMLER):
         raise SemaSurumuHatasi(f"Veritabanı şema sürümü {surum}, beklenen {SEMA_SURUMU}")
     with baglanti:
         baglanti.executescript(SEMA)

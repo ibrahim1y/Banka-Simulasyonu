@@ -16,7 +16,9 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 - Ad, e-posta veya şifre istenmeden açılan kurgusal müşteri. İçinde 25.000 TL bakiyeli vadesiz hesap, banka kartı ve kredi kartı bulunur.
 - Tanıdıklara veya hesap numarasıyla başka müşterilere havale.
 - Kurgusal iş yerlerinde kartla ödeme ve kredi kartı borcu ödemesi.
-- Kartı kullanıma kapatıp yeniden açma.
+- Kartı kullanıma kapatıp yeniden açma, internet alışverişine kapatma ve günlük limitini banka üst sınırına kadar kendin belirleme.
+- Harcama analizi: son aylarda gelen ve giden para, bu ayın harcamalarının kategorilere dağılımı ve geçen ayın aynı dönemiyle karşılaştırma. Kart borcu ödemesi ve yatırım aktarımı gibi kendi hesapların arasındaki hareketler sayılmaz.
+- Bakiye gizleme: tek dokunuşla bakiye, borç ve harcama tutarlarının yerine nokta gösterilir.
 - Hesap hareketleri ve bildirimler. Sonuç kutusu, işlemin hangi kurala takıldığını anlatır.
 - Tanıdık sanal müşteriler zaman zaman ziyaretçiye para gönderir.
 
@@ -41,6 +43,7 @@ istek → geçerlilik denetimi → uygunluk kuralları → karar (ONAY / UYARI /
 | Kapalı kart | RET | Kart kullanıma kapatılmışsa |
 | Süresi dolmuş kart | RET | Son kullanma ayı geçmişse |
 | Kart günlük limiti | RET | Kartın o günkü harcamaları limiti aşacaksa |
+| Kart internete kapalı | RET | Müşteri kartı internet alışverişine kapattıysa ve harcama e-ticaret iş yerindeyse |
 | Havale günlük limiti | RET | Hesabın o günkü havaleleri 50.000 TL'yi aşacaksa |
 | Aktarım işlem limiti | RET | Yatırım platformuyla tek aktarım 300.000 TL'yi aşıyorsa |
 | Aktarım günlük limiti | RET | O günkü gönderimler ya da çekimler 300.000 TL'yi aşacaksa |

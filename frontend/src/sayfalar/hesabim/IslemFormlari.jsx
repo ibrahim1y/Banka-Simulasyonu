@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiAl, apiGonder } from '../../api.js';
 import { KATEGORILER, kullanilabilir } from '../../bicim.js';
 import { birincilDugme, girdiSinifi, HataKutusu, Kutu, SonucKutusu } from '../../bilesenler/ortak.jsx';
+import { gizliBicimle, useGizli } from '../../gizli.js';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
 
 const SEKMELER = [
@@ -60,6 +61,7 @@ function ParaGonder({ ben, yenile }) {
   const [tutar, setTutar] = useState('');
   const [aciklama, setAciklama] = useState(ben.havale_aciklamalari[0]);
   const { bekliyor, sonuc, hata, setHata, gonder } = useGonderim(yenile);
+  const gizli = useGizli();
 
   const gonderimiBaslat = async (e) => {
     e.preventDefault();
@@ -75,7 +77,7 @@ function ParaGonder({ ben, yenile }) {
   return (
     <form onSubmit={gonderimiBaslat} className="space-y-3">
       <p className="text-sm text-slate-600 dark:text-slate-300">
-        Gönderen: Vadesiz hesap · kullanılabilir <span className="font-semibold">{kurusuBicimle(kullanilabilir(vadesiz))}</span>
+        Gönderen: Vadesiz hesap · kullanılabilir <span className="font-semibold">{gizliBicimle(gizli, kurusuBicimle(kullanilabilir(vadesiz)))}</span>
       </p>
       <Alan etiket="Alıcı">
         <select value={alici} onChange={(e) => setAlici(e.target.value)} className={girdiSinifi}>
@@ -198,6 +200,7 @@ function BorcOde({ ben, yenile }) {
   const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
   const [tutar, setTutar] = useState('');
   const { bekliyor, sonuc, hata, setHata, gonder } = useGonderim(yenile);
+  const gizli = useGizli();
   if (!kredi) return <p className="text-sm text-slate-500">Kredi kartı hesabınız yok.</p>;
   const borc = 0 - kredi.bakiye_kurus; // "-0" yazılmasın diye tekli eksi yerine çıkarma
 
@@ -211,8 +214,8 @@ function BorcOde({ ben, yenile }) {
   return (
     <form onSubmit={odemeyiBaslat} className="space-y-3">
       <p className="text-sm text-slate-600 dark:text-slate-300">
-        Güncel borç: <span className="font-semibold">{kurusuBicimle(borc)}</span> · Vadesiz hesaptan ödenir (bakiye{' '}
-        {kurusuBicimle(vadesiz.bakiye_kurus)})
+        Güncel borç: <span className="font-semibold">{gizliBicimle(gizli, kurusuBicimle(borc))}</span> · Vadesiz hesaptan ödenir (bakiye{' '}
+        {gizliBicimle(gizli, kurusuBicimle(vadesiz.bakiye_kurus))})
       </p>
       <TutarAlani deger={tutar} setDeger={setTutar} />
       <div className="flex flex-wrap gap-2">

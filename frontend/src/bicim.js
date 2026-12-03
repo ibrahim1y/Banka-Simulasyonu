@@ -27,6 +27,8 @@ export const ISLEM_TURLERI = {
   YATIRIM_GONDER: 'Yatırıma aktarım',
   YATIRIM_CEK: 'Yatırımdan çekim',
   YATIRIM_IADE: 'Aktarım iadesi',
+  // Kumbara aktarım ve para üstü hareketleri için işlem türü etiketi.
+  KUMBARA: 'Kumbara',
 };
 
 export const KATEGORILER = {

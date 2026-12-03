@@ -10,13 +10,29 @@ import { KrediOzeti, VadesizBakiye } from './hesabim/Hesaplarim.jsx';
 import HosGeldin from './hesabim/HosGeldin.jsx';
 import IslemFormlari from './hesabim/IslemFormlari.jsx';
 import Kartlarim from './hesabim/Kartlarim.jsx';
+// Vadesiz hesap takma adı yönetim kartı Hesabım sayfasına eklenir.
+import TakmaAdKarti from './hesabim/TakmaAdKarti.jsx';
+// Kumbara birikim kartı Hesabım sayfasına eklenir.
+import Kumbara from './hesabim/Kumbara.jsx';
+// Para isteme ve bölüştürme kartı Hesabım sayfasına eklenir.
+import ParaIste from './hesabim/ParaIste.jsx';
+// Düzenli ödeme ve otomatik fatura talimatları kartı Hesabım sayfasına eklenir.
+import DuzenliOdemeler from './hesabim/DuzenliOdemeler.jsx';
 
 const SAYFA = 30;
 // Simülasyondaki diğer müşteriler zaman zaman para gönderdiği için sayfa arada bir yenilenir.
 const YENILEME_ARALIGI_MS = 15_000;
 
 // Harcama analizi de sayfayla birlikte yenilenir.
-const getir = () => Promise.all([apiAl('/api/ben'), apiAl(`/api/ben/hareketler?adet=${SAYFA}`), apiAl('/api/ben/harcama-analizi')]);
+// Para istekleri ve düzenli ödeme talimatları da sayfayla birlikte getirilir.
+const getir = () =>
+  Promise.all([
+    apiAl('/api/ben'),
+    apiAl(`/api/ben/hareketler?adet=${SAYFA}`),
+    apiAl('/api/ben/harcama-analizi'),
+    apiAl('/api/ben/istekler'),
+    apiAl('/api/ben/talimatlar'),
+  ]);
 
 // Bakiyenin altındaki hızlı işlemler. İlk üçü aşağıdaki formun ilgili sekmesini açar.
 const HIZLI_ISLEMLER = [
@@ -41,6 +57,10 @@ export default function Hesabim() {
   const [ben, setBen] = useState(null);
   const [hareketler, setHareketler] = useState([]);
   const [analiz, setAnaliz] = useState(null);
+  // Gelen ve giden para istekleri durumu.
+  const [istekler, setIstekler] = useState(null);
+  // Yürürlükteki düzenli ödeme talimatları listesi.
+  const [talimatlar, setTalimatlar] = useState([]);
   const [sonaGelindi, setSonaGelindi] = useState(false);
   const [eskilerYukleniyor, setEskilerYukleniyor] = useState(false);
   const [hata, setHata] = useState(null);
@@ -49,9 +69,12 @@ export default function Hesabim() {
   const [sekme, setSekme] = useState('havale');
   const formlar = useRef(null);
 
-  const uygula = useCallback(([yeniBen, ilkSayfa, yeniAnaliz]) => {
+  // Para istekleri ve talimatları yenileme yanıtıyla güncellenir.
+  const uygula = useCallback(([yeniBen, ilkSayfa, yeniAnaliz, yeniIstekler, yeniTalimatlar]) => {
     setBen(yeniBen);
     setAnaliz(yeniAnaliz);
+    setIstekler(yeniIstekler);
+    setTalimatlar(yeniTalimatlar);
     setHareketler((onceki) => yenileriBasaEkle(onceki, ilkSayfa));
     if (ilkSayfa.length < SAYFA) setSonaGelindi(true);
     setHata(null);
@@ -124,6 +147,9 @@ export default function Hesabim() {
     setAnahtar(null);
     setBen(null);
     setHareketler([]);
+    // Müşteri unutulduğunda istek ve talimat listeleri temizlenir.
+    setIstekler(null);
+    setTalimatlar([]);
   };
 
   if (!anahtar) return <HosGeldin olustur={olustur} bekliyor={olusturuluyor} hata={hata} not={not} />;
@@ -169,6 +195,10 @@ export default function Hesabim() {
           <div ref={formlar}>
             <IslemFormlari ben={ben} yenile={yenile} sekme={sekme} setSekme={setSekme} />
           </div>
+          {/* Para isteme, hesap bölüştürme ve istek yanıtlama kartı. */}
+          <ParaIste ben={ben} istekler={istekler} yenile={yenile} />
+          {/* Düzenli havale ve otomatik fatura talimatları kartı. */}
+          <DuzenliOdemeler ben={ben} talimatlar={talimatlar} yenile={yenile} />
           <HarcamaAnalizi analiz={analiz} />
           <Hareketler
             hareketler={hareketler}
@@ -181,6 +211,10 @@ export default function Hesabim() {
         <div className="min-w-0 space-y-5">
           <Kartlarim kartlar={ben.kartlar} limitAraligi={ben.kart_limit_araligi} yenile={yenile} />
           {kredi && <KrediOzeti hesap={kredi} />}
+          {/* Kumbara birikim, para üstü ve hedef kartı. */}
+          <Kumbara kumbara={ben.kumbara} vadesiz={vadesiz} yenile={yenile} />
+          {/* Müşterinin takma adını tanımlama, değiştirme ve kaldırma kartı. */}
+          <TakmaAdKarti takmaAd={ben.takma_ad} yenile={yenile} />
           {/* Yatırım hesabının kendi sayfası var. */}
           <Kutu baslik="Yatırım hesabı">
             <p className="text-sm text-slate-600 dark:text-slate-300">Para aktarımı ve alım-satım Yatırım sayfasında.</p>

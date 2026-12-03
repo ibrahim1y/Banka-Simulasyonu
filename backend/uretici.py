@@ -27,7 +27,7 @@ from isimler import (
     SEHIRLER, SOYADLARI,
 )
 from islem_motoru import GUN, SAAT, IslemIstegi, IslemMotoru, IslemSonucu
-from para import ISTANBUL, istanbul_saati
+from para import ISTANBUL, istanbul_saati, kurus_bicimle
 
 TL = 100
 
@@ -153,7 +153,8 @@ def _kurus(tl: float) -> int:
 # Numara üretimi
 # ---------------------------------------------------------------------------
 
-HESAP_ONEKLERI = {"VADESIZ": 1000, "KREDI_KARTI": 2000, "IS_YERI": 3000, "SISTEM": 9000}
+# Kumbara hesapları 4000 önekini alır.
+HESAP_ONEKLERI = {"VADESIZ": 1000, "KREDI_KARTI": 2000, "IS_YERI": 3000, "SISTEM": 9000, "BIRIKIM": 4000}
 
 
 def hesap_numarasi(db: sqlite3.Connection, tur: str) -> str:
@@ -586,6 +587,25 @@ class Planlayici:
             if rng.random() < 0.05 / 365 * k:
                 ekle(rastgele_an(8, 22), "KART_KAYIP", musteri_id)
 
+        # Sanal müşteriden istenen para, istek açıldıktan sonraki ilk gün yanıtlanır. Yalnızca isteyeni
+        # tanıyan kişi ödemeyi düşünür; tanımayan reddeder. Sıra numaraları müşterilerinkiyle çakışmasın diye ayrı aralıktadır.
+        for istek in self.db.execute(
+                "SELECT p.id, p.isteyen_musteri_id, p.odeyen_musteri_id FROM para_istekleri p"
+                " JOIN musteriler m ON m.id = p.odeyen_musteri_id"
+                " WHERE p.durum = 'BEKLIYOR' AND p.olusturma < ? AND m.ziyaretci_anahtar_ozeti IS NULL ORDER BY p.id",
+                (gun_baslangici,)).fetchall():
+            sahip, sayac, rng = ISTEK_SIRA_ARALIGI + istek["id"], 0, _rng(a.tohum, "istek", istek["id"])
+            tanidik = any(t == istek["isteyen_musteri_id"] for t, _ in tanidiklar.get(istek["odeyen_musteri_id"], []))
+            ekle(rastgele_an(9, 22), "ISTEK", istek["odeyen_musteri_id"], istek["id"],
+                 tanidik and rng.random() < ISTEGI_ODEME_OLASILIGI)
+
+        # Günü gelen düzenli ödeme talimatları sabah çalışır. Gün içinde verilen talimat ertesi günden geçerlidir.
+        for talimat in self.db.execute(
+                "SELECT id, musteri_id FROM talimatlar WHERE aktif = 1 AND gun = ? AND olusturma < ? ORDER BY id",
+                (yerel.day, gun_baslangici)).fetchall():
+            sahip, sayac = TALIMAT_SIRA_ARALIGI + talimat["id"], 0
+            ekle(TALIMAT_SAATI * SAAT + talimat["id"] % 600, "TALIMAT", talimat["musteri_id"], talimat["id"])
+
         olaylar.sort(key=lambda o: o.anahtar)
         return olaylar
 
@@ -593,6 +613,20 @@ class Planlayici:
 # ---------------------------------------------------------------------------
 # Olayların uygulanması
 # ---------------------------------------------------------------------------
+
+# Para isteğini tanıdığın ödeme olasılığı ve planlanan olayların sıra numarası aralıkları.
+ISTEGI_ODEME_OLASILIGI = 0.8
+ISTEK_SIRA_ARALIGI = 1_000_000
+TALIMAT_SIRA_ARALIGI = 2_000_000
+# Talimatların çalıştığı saat (İstanbul saatiyle).
+TALIMAT_SAATI = 9
+
+
+# Fatura talimatının o ayki tutarı. Her talimatın kendi ortalaması vardır, aydan aya biraz değişir.
+def talimat_faturasi(tohum: int, talimat_id: int, ay: str) -> int:
+    ortalama = _rng(tohum, "talimat", talimat_id).uniform(250, 1_200)
+    return _kurus(round(ortalama * _rng(tohum, "talimat", talimat_id, ay).uniform(0.85, 1.15), 2))
+
 
 # Bakiyesi yetmeyen müşterinin işlemi yine de deneme olasılığı. Gerisi vazgeçer.
 YETMEYEN_BAKIYEYLE_DENEME = 0.08
@@ -680,7 +714,48 @@ class Uygulayici:
                 self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
                                 (m, olay.zaman, "Kayıp bildirdiğiniz kart kullanıma kapatıldı, yeni kartınız tanımlandı."))
             return None
+        if olay.tur == "ISTEK":
+            istek_id, ode = olay.veri
+            istek = self.db.execute("SELECT * FROM para_istekleri WHERE id = ?", (istek_id,)).fetchone()
+            # İstek bu arada geri alınmış olabilir. Ödemek isteyenin bakiyesi yetmezse istek reddedilir.
+            if istek is None or istek["durum"] != "BEKLIYOR":
+                return None
+            if ode:
+                sonuc = istegi_ode(self.motor, self.db, istek, olay.zaman, "SIMULASYON")
+                if sonuc.karar != "RET":
+                    return sonuc
+            istegi_reddet(self.db, istek, olay.zaman)
+            return None
+        if olay.tur == "TALIMAT":
+            return self._talimat(olay)
         raise ValueError(f"Bilinmeyen olay türü: {olay.tur}")
+
+    # Talimatı çalıştırır ve sonucu müşteriye bildirir. Kaldırılmış talimat çalışmaz.
+    def _talimat(self, olay: PlanliOlay) -> IslemSonucu | None:
+        (talimat_id,) = olay.veri
+        t = self.db.execute("SELECT * FROM talimatlar WHERE id = ?", (talimat_id,)).fetchone()
+        if t is None or not t["aktif"]:
+            return None
+        vadesiz = self._hesap(t["musteri_id"], "VADESIZ")["id"]
+        if t["tur"] == "HAVALE":
+            istek = IslemIstegi(olay.zaman, "HAVALE", "ZIYARETCI", vadesiz, t["alan_hesap_id"], t["tutar_kurus"],
+                                f"Düzenli ödeme: {t['aciklama']}", musteri_id=t["musteri_id"])
+        else:
+            kurum = self.db.execute("SELECT hesap_id FROM is_yerleri WHERE id = ?", (t["is_yeri_id"],)).fetchone()[0]
+            tutar = talimat_faturasi(self.ayar.tohum, t["id"], istanbul_saati(olay.zaman).strftime("%Y-%m"))
+            istek = IslemIstegi(olay.zaman, "FATURA", "ZIYARETCI", vadesiz, kurum, tutar, t["aciklama"],
+                                musteri_id=t["musteri_id"], is_yeri_id=t["is_yeri_id"])
+        sonuc = self.motor.isle(istek)
+        tutar = kurus_bicimle(istek.tutar_kurus)
+        if sonuc.karar == "RET":
+            nedenler = "; ".join(s.mesaj for s in sonuc.kural_sonuclari if s.seviye == "RET")
+            mesaj = f"Düzenli ödeme talimatınız ({t['aciklama']}, {tutar}) gerçekleşmedi: {nedenler}"
+        else:
+            mesaj = f"Düzenli ödeme talimatınızla {tutar} ödendi: {t['aciklama']}"
+        with self.db:
+            self.db.execute("INSERT INTO bildirimler (musteri_id, islem_id, zaman, mesaj) VALUES (?, ?, ?, ?)",
+                            (t["musteri_id"], sonuc.islem_id, olay.zaman, mesaj))
+        return sonuc
 
     def _harcama(self, rng: random.Random, olay: PlanliOlay) -> IslemSonucu | None:
         is_yeri, tutar, tercih, zorla = olay.veri
@@ -708,6 +783,30 @@ class Uygulayici:
         yer = self.db.execute("SELECT hesap_id, ad FROM is_yerleri WHERE id = ?", (is_yeri,)).fetchone()
         return self.motor.isle(IslemIstegi(olay.zaman, "KART_HARCAMA", "SIMULASYON", hesap["id"], yer["hesap_id"], tutar,
                                            yer["ad"], musteri_id=olay.musteri_id, kart_id=kart["id"], is_yeri_id=is_yeri))
+
+
+# İsteği öder. Ziyaretçi yanıtladığında da sanal müşteri ödediğinde de aynı yoldan geçer.
+# Havale reddedilirse istek beklemeye devam eder; sonuç çağırana döner.
+def istegi_ode(motor: IslemMotoru, db: sqlite3.Connection, istek, zaman: int, kaynak: str) -> IslemSonucu:
+    def vadesiz(musteri_id: int) -> int:
+        return db.execute("SELECT id FROM hesaplar WHERE musteri_id = ? AND tur = 'VADESIZ'", (musteri_id,)).fetchone()[0]
+    sonuc = motor.isle(IslemIstegi(zaman, "HAVALE", kaynak, vadesiz(istek["odeyen_musteri_id"]),
+                                   vadesiz(istek["isteyen_musteri_id"]), istek["tutar_kurus"],
+                                   f"Para isteği: {istek['aciklama']}", musteri_id=istek["odeyen_musteri_id"]))
+    if sonuc.karar != "RET":
+        with db:
+            db.execute("UPDATE para_istekleri SET durum = 'ODENDI', sonuc_zamani = ?, islem_id = ? WHERE id = ?",
+                       (zaman, sonuc.islem_id, istek["id"]))
+    return sonuc
+
+
+# İsteği reddeder ve isteyene haber verir.
+def istegi_reddet(db: sqlite3.Connection, istek, zaman: int) -> None:
+    with db:
+        db.execute("UPDATE para_istekleri SET durum = 'REDDEDILDI', sonuc_zamani = ? WHERE id = ?", (zaman, istek["id"]))
+        db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                   (istek["isteyen_musteri_id"], zaman,
+                    f"{kurus_bicimle(istek['tutar_kurus'])} tutarındaki para isteğiniz reddedildi."))
 
 
 # ---------------------------------------------------------------------------

@@ -97,6 +97,16 @@ class ZiyaretciTestleri(unittest.TestCase):
     def _bakiye(self, hesap_id):
         return self.sim.db.execute("SELECT bakiye_kurus FROM hesaplar WHERE id = ?", (hesap_id,)).fetchone()[0]
 
+    # Çoklu ziyaretçi testlerinde yeni sanal müşteri açıp başlık, profil ve vadesiz hesabını döner.
+    def _yeni_ziyaretci(self):
+        self.saat.zaman += 60
+        yanit = self.istemci.post("/api/ziyaretci")
+        self.assertEqual(yanit.status_code, 201, yanit.text)
+        basliklar = {"X-Ziyaretci-Anahtar": yanit.json()["anahtar"]}
+        ben = self.istemci.get("/api/ben", headers=basliklar).json()
+        vadesiz = next(h for h in ben["hesaplar"] if h["tur"] == "VADESIZ")
+        return basliklar, ben, vadesiz
+
     # ---------- testler ----------
 
     def test_yeni_musteri_hazir_gelir(self):
@@ -185,6 +195,134 @@ class ZiyaretciTestleri(unittest.TestCase):
         satir = sim.db.execute("SELECT k.gunluk_limit_kurus, a.internet_izni FROM kartlar k JOIN kart_ayarlari a ON a.kart_id = k.id"
                                " WHERE k.id = ?", (kart,)).fetchone()
         self.assertEqual(tuple(satir), (700 * TL, 0))
+
+    # Takma ad tanımlama, değiştirme, kaldırma, kendi kendine sorgulama ve bildirim akışı.
+    def test_takma_ad_tanimlama_degistirme_kaldirma(self):
+        self.assertIsNone(self.ben["takma_ad"])
+        self._gonder("/api/ben/takma-ad", {"ad": "Deniz.Kaya_1"}, kod=204)
+        self.assertEqual(self._al("/api/ben")["takma_ad"], "deniz.kaya_1")
+
+        # Kendi takma adına bakmak serbesttir; maskeli ad ve hesap numarasının son 4 hanesi döner.
+        onizleme = self._al("/api/ben/takma-ad/deniz.kaya_1")
+        self.assertEqual(onizleme["ad"], "deniz.kaya_1")
+        self.assertIn("***", onizleme["alici_ad"])
+        self.assertTrue(onizleme["hesap_no"].endswith(self.vadesiz["numara"][-4:]))
+
+        self._gonder("/api/ben/takma-ad", {"ad": "yeni_adres"}, kod=204)
+        self.assertEqual(self._al("/api/ben")["takma_ad"], "yeni_adres")
+        self._al("/api/ben/takma-ad/deniz.kaya_1", kod=404)
+
+        self._gonder("/api/ben/takma-ad", {"ad": None}, kod=204)
+        self.assertIsNone(self._al("/api/ben")["takma_ad"])
+        self._al("/api/ben/takma-ad/yeni_adres", kod=404)
+
+        mesajlar = [b["mesaj"] for b in self._al("/api/ben/bildirimler")]
+        self.assertTrue(any("@deniz.kaya_1" in m for m in mesajlar))
+        self.assertTrue(any("@yeni_adres" in m for m in mesajlar))
+        self.assertTrue(any("kaldırıldı" in m for m in mesajlar))
+
+    # Geçersiz biçimli ve başkasına ait takma adlar reddedilir, olay günlüğüne yazılmaz.
+    def test_takma_ad_gecersiz_ve_cakisan(self):
+        olay_sayisi = len(self.gunluk_deposu.olaylar(0))
+        for hatali in ("", "ab", "a" * 21, "1abc", "_abc", ".abc", "ali-veli", "ali veli", "@ali_1", "şeker"):
+            self._gonder("/api/ben/takma-ad", {"ad": hatali}, kod=422)
+        with self.assertRaises(ValueError):
+            main.app.state.ziyaretci.takma_ad(self.ben["id"], "9gecersiz")
+        self.assertEqual(len(self.gunluk_deposu.olaylar(0)), olay_sayisi)
+
+        self._gonder("/api/ben/takma-ad", {"ad": "ortak_ad"}, kod=204)
+        diger_basliklar, _, _ = self._yeni_ziyaretci()
+        olay_sayisi_sonra = len(self.gunluk_deposu.olaylar(0))
+        self.saat.zaman += 60
+        yanit = self.istemci.post("/api/ben/takma-ad", json={"ad": "ORTAK_AD"}, headers=diger_basliklar)
+        self.assertEqual(yanit.status_code, 422, yanit.text)
+        self.assertEqual(len(self.gunluk_deposu.olaylar(0)), olay_sayisi_sonra)
+
+    # "@takmaad" ile havale alıcı bakiyesini artırır, bulunamayan takma ad 422 döner.
+    def test_takma_adla_havale(self):
+        alici_basliklar, alici_ben, alici_vadesiz = self._yeni_ziyaretci()
+        self.saat.zaman += 60
+        self.assertEqual(
+            self.istemci.post("/api/ben/takma-ad", json={"ad": "alici_hesap"}, headers=alici_basliklar).status_code,
+            204,
+        )
+        onizleme = self._al("/api/ben/takma-ad/alici_hesap")
+        self.assertTrue(onizleme["alici_ad"].startswith(f"{alici_ben['ad'][0]}***"))
+        self.assertTrue(onizleme["hesap_no"].endswith(alici_vadesiz["numara"][-4:]))
+
+        sonuc = self._havale(1_200 * TL, alici_hesap_no="@alici_hesap")
+        self.assertEqual(sonuc["karar"], "ONAY")
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), 23_800 * TL)
+        self.assertEqual(self._bakiye(alici_vadesiz["id"]), 26_200 * TL)
+
+        olay_sayisi = len(self.gunluk_deposu.olaylar(0))
+        self._havale(100 * TL, kod=422, alici_hesap_no="@olmayan_kisi")
+        self.assertEqual(len(self.gunluk_deposu.olaylar(0)), olay_sayisi)
+
+    # Sunucu olay günlüğünden yeniden açıldığında takma ad ve takma adla yapılan havale korunur.
+    def test_takma_ad_ve_havale_yeniden_acilista_korunur(self):
+        alici_basliklar, _, alici_vadesiz = self._yeni_ziyaretci()
+        self._gonder("/api/ben/takma-ad", {"ad": "gonderen_1"}, kod=204)
+        self.saat.zaman += 60
+        self.assertEqual(
+            self.istemci.post("/api/ben/takma-ad", json={"ad": "hedef_1"}, headers=alici_basliklar).status_code,
+            204,
+        )
+        self.assertEqual(self._havale(1_000 * TL, alici_hesap_no="@hedef_1")["karar"], "ONAY")
+        once_gonderen = self._bakiye(self.vadesiz["id"])
+        once_alici = self._bakiye(alici_vadesiz["id"])
+
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.sim = yeniden
+        self.assertEqual(self._al("/api/ben")["takma_ad"], "gonderen_1")
+        self.assertEqual(self._al("/api/ben/takma-ad/hedef_1")["ad"], "hedef_1")
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once_gonderen)
+        self.assertEqual(self._bakiye(alici_vadesiz["id"]), once_alici)
+
+    # Takma ad başka müşteriye geçse bile olay günlüğündeki eski havale çözülmüş hesapla doğru alıcıya uygulanır.
+    def test_takma_ad_degistikten_sonra_yeniden_oynatma_eski_havaleyi_dogru_aliciya_uygular(self):
+        b_basliklar, _, b_vadesiz = self._yeni_ziyaretci()
+        c_basliklar, _, c_vadesiz = self._yeni_ziyaretci()
+
+        self.saat.zaman += 60
+        self.assertEqual(
+            self.istemci.post("/api/ben/takma-ad", json={"ad": "ortak.isim"}, headers=b_basliklar).status_code,
+            204,
+        )
+        self.assertEqual(self._havale(1_000 * TL, alici_hesap_no="@ortak.isim")["karar"], "ONAY")
+
+        # Olay günlüğüne takma ad yerine çözülmüş hesap numarası yazılmış olmalıdır.
+        havale_olaylari = [o for o in self.gunluk_deposu.olaylar(0) if o.tur == "HAVALE"]
+        self.assertEqual(havale_olaylari[-1].veri["alici_hesap_no"], b_vadesiz["numara"])
+
+        # B takma adını değiştirir, C eski takma adı alır; yeni havale C'ye gider.
+        self.saat.zaman += 60
+        self.assertEqual(
+            self.istemci.post("/api/ben/takma-ad", json={"ad": "b_yeni_ad"}, headers=b_basliklar).status_code,
+            204,
+        )
+        self.saat.zaman += 60
+        self.assertEqual(
+            self.istemci.post("/api/ben/takma-ad", json={"ad": "ortak.isim"}, headers=c_basliklar).status_code,
+            204,
+        )
+        self.assertEqual(self._havale(500 * TL, alici_hesap_no="@ortak.isim")["karar"], "ONAY")
+
+        beklenen = (
+            self._bakiye(self.vadesiz["id"]),
+            self._bakiye(b_vadesiz["id"]),
+            self._bakiye(c_vadesiz["id"]),
+        )
+        self.assertEqual(beklenen, (23_500 * TL, 26_000 * TL, 25_500 * TL))
+
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.sim = yeniden
+        self.assertEqual(
+            (self._bakiye(self.vadesiz["id"]), self._bakiye(b_vadesiz["id"]), self._bakiye(c_vadesiz["id"])),
+            beklenen,
+        )
+        self.assertEqual(self.istemci.get("/api/ben", headers=b_basliklar).json()["takma_ad"], "b_yeni_ad")
+        self.assertEqual(self.istemci.get("/api/ben", headers=c_basliklar).json()["takma_ad"], "ortak.isim")
 
     # Harcama analizi yalnızca dışarıya giden ve dışarıdan gelen parayı sayar.
     def test_harcama_analizi(self):
@@ -349,6 +487,136 @@ class ZiyaretciTestleri(unittest.TestCase):
             "SELECT COUNT(*) FROM islemler WHERE alan_hesap_id = ? AND tur = 'HAVALE' AND kaynak = 'SIMULASYON'",
             (self.vadesiz["id"],)).fetchone()[0]
         self.assertGreater(gelen, 0)
+
+
+    # Kumbara, para üstü ve hedef bildirimi.
+    def test_kumbara_ve_para_ustu(self):
+        self._gonder("/api/ben/kumbara/aktar", {"yon": "CEK", "tutar_kurus": 10 * TL}, 422)
+        self._gonder("/api/ben/kumbara/ayar", {"para_ustu": True, "hedef_kurus": 100 * TL}, 204)
+        kumbara = self._al("/api/ben")["kumbara"]
+        self.assertEqual((kumbara["bakiye_kurus"], kumbara["para_ustu"], kumbara["hedef_kurus"]), (0, True, 100 * TL))
+        harca = lambda kart, tutar: self._gonder("/api/ben/kart-harcama", {  # noqa: E731
+            "kart_id": kart["id"], "is_yeri_id": self.market["id"], "tutar_kurus": tutar})
+        harca(self.banka_karti, 12_340)
+        self.assertEqual(self._bakiye(kumbara["hesap_id"]), 660)
+        harca(self.banka_karti, 50 * TL)
+        harca(self.kredi_karti, 5_050)
+        self.assertEqual(self._bakiye(kumbara["hesap_id"]), 660)
+        vadesiz = self._bakiye(self.vadesiz["id"])
+        self.assertEqual(self._gonder("/api/ben/kumbara/aktar", {"yon": "YATIR", "tutar_kurus": 100 * TL})["karar"], "ONAY")
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), vadesiz - 100 * TL)
+        self.assertTrue(any("hedefine ulaştı" in b["mesaj"] for b in self._al("/api/ben/bildirimler")))
+        self._gonder("/api/ben/kumbara/aktar", {"yon": "CEK", "tutar_kurus": 50 * TL})
+        self.assertEqual(self._bakiye(kumbara["hesap_id"]), 5_660)
+        self.assertEqual(self._gonder("/api/ben/kumbara/aktar", {"yon": "CEK", "tutar_kurus": 100 * TL})["karar"], "RET")
+        self._gonder("/api/ben/kumbara/ayar", {"para_ustu": False}, 204)
+        harca(self.banka_karti, 1_001)
+        self.assertEqual(self._bakiye(kumbara["hesap_id"]), 5_660)
+
+    # Sanal kişilerden istenen para ertesi gün yanıtlanır; tanımayan her zaman reddeder.
+    def test_para_iste_ve_bolustur(self):
+        tanidiklar = [t["hesap_no"] for t in self.ben["tanidiklar"]][:2]
+        yabanci = self.sim.db.execute(
+            "SELECT h.numara FROM hesaplar h JOIN musteriler m ON m.id = h.musteri_id WHERE h.tur = 'VADESIZ'"
+            " AND m.ziyaretci_anahtar_ozeti IS NULL AND m.id NOT IN (SELECT tanidik_id FROM tanidiklar WHERE musteri_id = ?)"
+            " ORDER BY h.id LIMIT 1", (self.ben["id"],)).fetchone()[0]
+        govde = {"hesap_nolar": tanidiklar, "toplam_kurus": 301 * TL, "aciklama": "Yemek hesabı", "kendisi_dahil": True}
+        self.assertEqual(len(self._gonder("/api/ben/istekler", govde, 201)["istek_idleri"]), 2)
+        self._gonder("/api/ben/istekler", {**govde, "hesap_nolar": [yabanci], "kendisi_dahil": False}, 201)
+        giden = self._al("/api/ben/istekler")["giden"]
+        self.assertEqual(sorted(i["tutar_kurus"] for i in giden), [10_033, 10_033, 30_100])
+        self._gonder("/api/ben/istekler", {**govde, "hesap_nolar": [self.vadesiz["numara"]]}, 422)
+        self._gonder("/api/ben/istekler", {**govde, "aciklama": "Serbest metin"}, 422)
+        self._gonder("/api/ben/istekler", {**govde, "hesap_nolar": [yabanci, yabanci]}, 422)
+        vadesiz = self._bakiye(self.vadesiz["id"])
+        self.saat.zaman += 2 * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+        giden = self._al("/api/ben/istekler")["giden"]
+        self.assertNotIn("BEKLIYOR", [i["durum"] for i in giden])
+        self.assertEqual(next(i for i in giden if i["karsi_hesap_no"] == yabanci)["durum"], "REDDEDILDI")
+        odenen = self.sim.db.execute(
+            "SELECT COALESCE(SUM(i.tutar_kurus), 0) FROM para_istekleri p JOIN islemler i ON i.id = p.islem_id"
+            " WHERE p.isteyen_musteri_id = ?", (self.ben["id"],)).fetchone()[0]
+        gelen_diger = self.sim.db.execute(
+            "SELECT COALESCE(SUM(tutar_kurus), 0) FROM islemler WHERE alan_hesap_id = ? AND karar <> 'RET' AND zaman > ?"
+            " AND id NOT IN (SELECT islem_id FROM para_istekleri WHERE islem_id IS NOT NULL)",
+            (self.vadesiz["id"], int(self.saat.zaman) - 2 * GUN)).fetchone()[0]
+        giden_diger = self.sim.db.execute(
+            "SELECT COALESCE(SUM(tutar_kurus), 0) FROM islemler WHERE gonderen_hesap_id = ? AND karar <> 'RET' AND zaman > ?",
+            (self.vadesiz["id"], int(self.saat.zaman) - 2 * GUN)).fetchone()[0]
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), vadesiz + odenen + gelen_diger - giden_diger)
+
+    # İki ziyaretçi arasında istek, ödeme, ret ve geri alma.
+    def test_ziyaretciler_arasi_para_istegi(self):
+        diger = {"X-Ziyaretci-Anahtar": self.istemci.post("/api/ziyaretci").json()["anahtar"]}
+        diger_ben = self.istemci.get("/api/ben", headers=diger).json()
+        diger_vadesiz = next(h for h in diger_ben["hesaplar"] if h["tur"] == "VADESIZ")
+
+        def iste(tutar):
+            yanit = self.istemci.post("/api/ben/istekler", headers=diger, json={
+                "hesap_nolar": [self.vadesiz["numara"]], "toplam_kurus": tutar, "aciklama": "Borç"})
+            self.assertEqual(yanit.status_code, 201, yanit.text)
+            return yanit.json()["istek_idleri"][0]
+        odenecek, reddedilecek, geri_alinacak = iste(75 * TL), iste(20 * TL), iste(30 * TL)
+        self.assertEqual({i["id"] for i in self._al("/api/ben/istekler")["gelen"]}, {odenecek, reddedilecek, geri_alinacak})
+        once = self._bakiye(self.vadesiz["id"]), self._bakiye(diger_vadesiz["id"])
+        self.assertEqual(self._gonder(f"/api/ben/istekler/{odenecek}/yanitla", {"ode": True})["karar"], "ONAY")
+        self.assertEqual((self._bakiye(self.vadesiz["id"]), self._bakiye(diger_vadesiz["id"])),
+                         (once[0] - 75 * TL, once[1] + 75 * TL))
+        self._gonder(f"/api/ben/istekler/{reddedilecek}/yanitla", {"ode": False})
+        self._gonder(f"/api/ben/istekler/{geri_alinacak}/iptal", None, 422)
+        self.assertEqual(self.istemci.post(f"/api/ben/istekler/{geri_alinacak}/iptal", headers=diger).status_code, 204)
+        self._gonder(f"/api/ben/istekler/{geri_alinacak}/yanitla", {"ode": True}, 422)
+        self._gonder(f"/api/ben/istekler/{odenecek}/yanitla", {"ode": True}, 422)
+        durumlar = {i["id"]: i["durum"] for i in self._al("/api/ben/istekler")["gelen"]}
+        self.assertEqual(durumlar, {odenecek: "ODENDI", reddedilecek: "REDDEDILDI", geri_alinacak: "IPTAL"})
+
+    # Talimatlar her ayın gününde çalışır, kaldırılan talimat bir daha çalışmaz.
+    def test_duzenli_odeme_talimatlari(self):
+        kurum = self._al("/api/is-yerleri?kategori=FATURA")[0]
+        havale = {"tur": "HAVALE", "gun": 15, "alici_hesap_no": self.alici["numara"], "tutar_kurus": 250 * TL,
+                  "aciklama": "Kira payı"}
+        havale_id = self._gonder("/api/ben/talimatlar", havale, 201)["talimat_id"]
+        self._gonder("/api/ben/talimatlar", {"tur": "FATURA", "gun": 3, "is_yeri_id": kurum["id"]}, 201)
+        self._gonder("/api/ben/talimatlar", {"tur": "FATURA", "gun": 5, "is_yeri_id": kurum["id"]}, 422)
+        self._gonder("/api/ben/talimatlar", {**havale, "alici_hesap_no": self.vadesiz["numara"]}, 422)
+        self._gonder("/api/ben/talimatlar", {**havale, "gun": 29}, 422)
+        self._gonder("/api/ben/talimatlar", {"tur": "FATURA", "gun": 3, "is_yeri_id": self.market["id"]}, 422)
+        self.assertEqual([t["tur"] for t in self._al("/api/ben/talimatlar")], ["FATURA", "HAVALE"])
+
+        def sayilar():
+            return [self.sim.db.execute(
+                f"SELECT COUNT(*) FROM islemler WHERE gonderen_hesap_id = ? AND {kosul}",
+                (self.vadesiz["id"],)).fetchone()[0] for kosul in ("aciklama = 'Düzenli ödeme: Kira payı'", "tur = 'FATURA'")]
+        self.saat.zaman += 40 * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+        ilk = sayilar()
+        self.assertGreaterEqual(min(ilk), 1)
+        self._gonder(f"/api/ben/talimatlar/{havale_id}/sil", None, 204)
+        self._gonder(f"/api/ben/talimatlar/{havale_id}/sil", None, 422)
+        self.saat.zaman += 40 * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+        son = sayilar()
+        self.assertEqual(son[0], ilk[0])
+        self.assertGreater(son[1], ilk[1])
+        self.assertTrue(any("Düzenli ödeme talimatınızla" in b["mesaj"] for b in self._al("/api/ben/bildirimler")))
+
+    # Kumbara, istek ve talimatlar olay günlüğünden yeniden kurulunca aynı sonucu verir.
+    def test_yeni_ozellikler_yeniden_acilista_korunur(self):
+        self._gonder("/api/ben/kumbara/ayar", {"para_ustu": True}, 204)
+        self._gonder("/api/ben/kart-harcama", {"kart_id": self.banka_karti["id"], "is_yeri_id": self.market["id"],
+                                               "tutar_kurus": 4_321})
+        self._gonder("/api/ben/istekler", {"hesap_nolar": [self.ben["tanidiklar"][0]["hesap_no"]], "toplam_kurus": 80 * TL,
+                                           "aciklama": "Borç"}, 201)
+        self._gonder("/api/ben/talimatlar", {"tur": "HAVALE", "gun": 10, "alici_hesap_no": self.alici["numara"],
+                                             "tutar_kurus": 90 * TL, "aciklama": "Harçlık"}, 201)
+        self.saat.zaman += 35 * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+        tablolar = ("kumbaralar", "para_istekleri", "talimatlar")
+        once = _ozet(self.sim.db), [self.sim.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), [yeniden.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]), once)
+        self.sim = yeniden
 
 
 @unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "TEST_DATABASE_URL tanımlı değil")

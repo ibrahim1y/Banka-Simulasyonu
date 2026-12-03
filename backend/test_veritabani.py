@@ -49,7 +49,11 @@ class SemaTestleri(unittest.TestCase):
         self.assertEqual(
             tablolar,
             {"musteriler", "hesaplar", "kartlar", "is_yerleri", "tanidiklar", "islemler", "kayitlar", "uyarilar", "bildirimler",
-             "simulasyon_durumu", "yatirim_aktarimlari", "kart_ayarlari"},
+             "simulasyon_durumu", "yatirim_aktarimlari", "kart_ayarlari",
+             # Kumbara, para isteği ve talimat tabloları.
+             "kumbaralar", "para_istekleri", "talimatlar",
+             # takma_adlar tablosu kurulu tablo kümesinde doğrulanır.
+             "takma_adlar"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):
@@ -59,12 +63,30 @@ class SemaTestleri(unittest.TestCase):
 
     # Yalnızca tablo ekleyen eski sürüm reddedilmez, eksik tablo eklenerek yükseltilir.
     def test_eski_surum_yukseltilir(self):
+        # Şu an yükseltilebilen sürüm yoksa denenecek bir şey de yoktur.
+        if not veritabani.YUKSELTILEBILIR_SURUMLER:
+            self.skipTest("Yükseltilebilen eski sürüm yok")
         self.db.execute("DROP TABLE kart_ayarlari")
-        self.db.execute("PRAGMA user_version = 2")
+        self.db.execute(f"PRAGMA user_version = {veritabani.YUKSELTILEBILIR_SURUMLER[-1]}")
         veritabani.semayi_kur(self.db)
         self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], veritabani.SEMA_SURUMU)
         self.db.execute("SELECT * FROM kart_ayarlari")
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM musteriler").fetchone()[0], 1)
+
+    # Sürüm 3 dosyasında yeni hesap türünü kabul etmeyen CHECK kısıtı vardır, yükseltilmeden reddedilir.
+    def test_surum_3_reddedilir(self):
+        self.db.execute("PRAGMA user_version = 3")
+        with self.assertRaises(veritabani.SemaSurumuHatasi):
+            veritabani.semayi_kur(self.db)
+
+    # takma_adlar tablosunda ad birincil anahtar, hesap_id ise tekil olmalıdır.
+    def test_takma_ad_kisitlari(self):
+        diger_hesap = self._hesap("SIM-0001-0099", "VADESIZ", musteri_id=self.musteri, alt_sinir=0)
+        self.db.execute("INSERT INTO takma_adlar (ad, hesap_id) VALUES ('deniz.kaya', ?)", (self.vadesiz,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO takma_adlar (ad, hesap_id) VALUES ('deniz.kaya', ?)", (diger_hesap,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO takma_adlar (ad, hesap_id) VALUES ('ikinci_ad', ?)", (self.vadesiz,))
 
     def test_farkli_sema_surumu_reddedilir(self):
         self.db.execute("PRAGMA user_version = 99")

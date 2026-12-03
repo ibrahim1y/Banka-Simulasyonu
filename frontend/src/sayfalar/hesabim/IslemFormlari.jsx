@@ -4,6 +4,8 @@ import { KATEGORILER, kullanilabilir } from '../../bicim.js';
 import { birincilDugme, girdiSinifi, HataKutusu, Kutu, SonucKutusu } from '../../bilesenler/ortak.jsx';
 import { gizliBicimle, useGizli } from '../../gizli.js';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
+// Havale alıcı alanında "@takmaad" algılama ve doğrulama yardımcıları.
+import { aliciTakmaAdi, takmaAdGecerliMi } from '../../takmaAd.js';
 
 const SEKMELER = [
   { kod: 'havale', ad: 'Para gönder' },
@@ -62,13 +64,40 @@ function ParaGonder({ ben, yenile }) {
   const [aciklama, setAciklama] = useState(ben.havale_aciklamalari[0]);
   const { bekliyor, sonuc, hata, setHata, gonder } = useGonderim(yenile);
   const gizli = useGizli();
+  // Alıcı "@takmaad" biçiminde yazıldığında maskeli alıcı bilgisini gecikmeli olarak sorgular.
+  const arananTakmaAd = alici === BASKA_HESAP ? aliciTakmaAdi(baskaHesap) : null;
+  const gecerliTakmaAdArama = arananTakmaAd && takmaAdGecerliMi(arananTakmaAd) ? arananTakmaAd : null;
+  const [takmaAdSonuc, setTakmaAdSonuc] = useState({ ad: null, bilgi: null, hata: null });
+
+  useEffect(() => {
+    if (!gecerliTakmaAdArama) return undefined;
+    let iptal = false;
+    const zamanlayici = setTimeout(() => {
+      apiAl(`/api/ben/takma-ad/${encodeURIComponent(gecerliTakmaAdArama)}`)
+        .then((bilgi) => {
+          if (!iptal) setTakmaAdSonuc({ ad: gecerliTakmaAdArama, bilgi, hata: null });
+        })
+        .catch((e) => {
+          if (!iptal) setTakmaAdSonuc({ ad: gecerliTakmaAdArama, bilgi: null, hata: e.message });
+        });
+    }, 250);
+    return () => {
+      iptal = true;
+      clearTimeout(zamanlayici);
+    };
+  }, [gecerliTakmaAdArama]);
+
+  const guncelTakmaAd = gecerliTakmaAdArama && takmaAdSonuc.ad === gecerliTakmaAdArama ? takmaAdSonuc : null;
+  const takmaAdSorgulaniyor = Boolean(gecerliTakmaAdArama && takmaAdSonuc.ad !== gecerliTakmaAdArama);
+  const aliciBilgi = guncelTakmaAd?.bilgi ?? null;
+  const aliciHata = guncelTakmaAd?.hata ?? null;
 
   const gonderimiBaslat = async (e) => {
     e.preventDefault();
     const kurus = tutariKurusaCevir(tutar);
     if (kurus === null) return setHata('Geçerli bir tutar girin (ör. 250 veya 250,50).');
-    const hesapNo = alici === BASKA_HESAP ? baskaHesap : alici;
-    if (!hesapNo.trim()) return setHata('Alıcı hesap numarasını girin.');
+    const hesapNo = (alici === BASKA_HESAP ? baskaHesap : alici).trim();
+    if (!hesapNo) return setHata('Alıcı hesap numarasını veya @takmaad bilgisini girin.');
     if (await gonder('/api/ben/havale', { gonderen_hesap_id: vadesiz.id, alici_hesap_no: hesapNo, tutar_kurus: kurus, aciklama })) {
       setTutar('');
     }
@@ -86,13 +115,38 @@ function ParaGonder({ ben, yenile }) {
               {t.ad} {t.soyad} ({t.hesap_no})
             </option>
           ))}
-          <option value={BASKA_HESAP}>Başka bir hesap numarası…</option>
+          <option value={BASKA_HESAP}>Başka hesap numarası veya @takmaad…</option>
         </select>
       </Alan>
+      {/* Hesap numarası veya @takmaad girişi ve takma adın maskeli alıcı önizlemesi. */}
       {alici === BASKA_HESAP && (
-        <Alan etiket="Hesap numarası">
-          <input placeholder="SIM-1000-000123" value={baskaHesap} onChange={(e) => setBaskaHesap(e.target.value)} className={`${girdiSinifi} font-mono`} />
-        </Alan>
+        <div className="space-y-1.5">
+          <Alan etiket="Hesap numarası veya @takmaad">
+            <input
+              placeholder="SIM-1000-000123 veya @takmaad"
+              value={baskaHesap}
+              onChange={(e) => setBaskaHesap(e.target.value)}
+              aria-invalid={Boolean(aliciHata || hata)}
+              aria-describedby={aliciHata ? 'havale-alici-hata' : undefined}
+              className={`${girdiSinifi} font-mono`}
+            />
+          </Alan>
+          {takmaAdSorgulaniyor && <p className="text-xs text-slate-500 dark:text-slate-400">Alıcı sorgulanıyor…</p>}
+          {aliciBilgi && (
+            <p
+              role="status"
+              className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+            >
+              Alıcı: <span className="font-semibold">{aliciBilgi.alici_ad}</span>{' '}
+              <span className="font-mono text-xs">({aliciBilgi.hesap_no})</span>
+            </p>
+          )}
+          {aliciHata && (
+            <p id="havale-alici-hata" role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+              {aliciHata}
+            </p>
+          )}
+        </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
         <TutarAlani deger={tutar} setDeger={setTutar} />

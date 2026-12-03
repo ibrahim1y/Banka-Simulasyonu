@@ -15,6 +15,10 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 **Hesabım (ziyaretçinin müşterisi)**
 - Ad, e-posta veya şifre istenmeden açılan kurgusal müşteri. İçinde 25.000 TL bakiyeli vadesiz hesap, banka kartı ve kredi kartı bulunur.
 - Tanıdıklara veya hesap numarasıyla başka müşterilere havale.
+- Takma ad (kolay adres): vadesiz hesaba `@takmaad` tanımlama, değiştirme, kaldırma ve `@takmaad` ile maskeli alıcı önizlemeli havale.
+- Kumbara: para üstünü otomatik biriktirme (banka kartı harcamaları bir sonraki 10 TL'ye yuvarlanır), birikim hedefi ve ilerleme takibi, kumbaraya para yatırma ve çekme.
+- Para iste ve bölüştür: tanıdıklardan veya başka hesaplardan tek seferde para isteme, hesabı kişi başı eşit bölüştürme, gelen istekleri ödeme veya reddetme, giden istekleri geri alma.
+- Düzenli ödemeler: ayın seçilen gününde (1–28) otomatik çalışan düzenli havale ve fatura ödeme talimatları.
 - Kurgusal iş yerlerinde kartla ödeme ve kredi kartı borcu ödemesi.
 - Kartı kullanıma kapatıp yeniden açma, internet alışverişine kapatma ve günlük limitini banka üst sınırına kadar kendin belirleme.
 - Harcama analizi: son aylarda gelen ve giden para, bu ayın harcamalarının kategorilere dağılımı ve geçen ayın aynı dönemiyle karşılaştırma. Kart borcu ödemesi ve yatırım aktarımı gibi kendi hesapların arasındaki hareketler sayılmaz.

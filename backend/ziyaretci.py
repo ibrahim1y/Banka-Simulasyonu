@@ -17,7 +17,7 @@ from isimler import ERKEK_ADLARI, HAVALE_ACIKLAMALARI, KADIN_ADLARI, SEHIRLER, S
 from islem_motoru import GecersizIstek, IslemIstegi, IslemSonucu
 from para import istanbul_saati, kurus_bicimle
 from simulasyon import Simulasyon
-from uretici import _agirlikli, _ay_ekle, _rng, hesap_ac, kart_ekle, sistem_hesabi
+from uretici import _agirlikli, _ay_ekle, _rng, hesap_ac, istegi_ode, istegi_reddet, kart_ekle, sistem_hesabi
 
 ACILIS_BAKIYESI_KURUS = 25_000_00
 KREDI_LIMITI_KURUS = 20_000_00
@@ -31,6 +31,18 @@ YATIRIM_HESABI = "Yatırım Platformu"
 # Müşterinin kendi kartına koyabileceği günlük limitin aralığı. Üst sınırı banka belirler.
 KART_LIMIT_ALT_SINIRI_KURUS = 100_00
 KART_LIMIT_UST_SINIRLARI = {"BANKA": BANKA_KARTI_LIMITI_KURUS, "KREDI": KREDI_LIMITI_KURUS}
+# Takma ad kuralı: harfle başlar, 3-20 karakter, yalnız küçük ASCII harf, rakam, nokta ve alt çizgi.
+TAKMA_AD_DESENI = re.compile(r"^[a-z][a-z0-9._]{2,19}$")
+# Para üstü bir sonraki 10 TL'ye yuvarlanır.
+PARA_USTU_BIRIMI_KURUS = 10_00
+# Para isteğinin sınırları. Bölüşmede kişi başı pay en az 1 TL olur.
+ISTEK_EN_AZ_KURUS = 1_00
+ISTEK_EN_FAZLA_KURUS = 100_000_00
+EN_FAZLA_ISTEK_KISISI = 10
+EN_FAZLA_BEKLEYEN_ISTEK = 30
+# Düzenli ödeme talimatının sınırları.
+EN_FAZLA_TALIMAT = 10
+TALIMAT_EN_FAZLA_KURUS = 50_000_00
 AKTARIM_KIMLIGI = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -55,12 +67,24 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("KREDI_KARTI_ODEME", self._kredi_karti_odemesi)
         sim.ziyaretci_olayi_tanimla("KART_DURUMU", self._kart_durumu)
         sim.ziyaretci_olayi_tanimla("KART_AYARI", self._kart_ayari)
+        # Vadesiz hesaba takma ad tanımlama, değiştirme ve kaldırma olayı.
+        sim.ziyaretci_olayi_tanimla("TAKMA_AD", self._takma_ad)
         # Yatırım platformuyla aktarımlar.
         sim.ziyaretci_olayi_tanimla("YATIRIM_GONDER", self._yatirim_gonder)
         sim.ziyaretci_olayi_tanimla("YATIRIM_CEK", self._yatirim_cek)
         sim.ziyaretci_olayi_tanimla("YATIRIM_TAMAMLA", self._yatirim_tamamla)
         sim.ziyaretci_olayi_tanimla("YATIRIM_VAZGEC", self._yatirim_vazgec)
         sim.ziyaretci_olayi_tanimla("BILDIRIMLER_OKUNDU", self._bildirimler_okundu)
+        # Kumbara ayarı ve kumbaraya para aktarımı.
+        sim.ziyaretci_olayi_tanimla("KUMBARA_AYARI", self._kumbara_ayari)
+        sim.ziyaretci_olayi_tanimla("KUMBARA_AKTAR", self._kumbara_aktar)
+        # Para isteme, bölüşme, isteği yanıtlama ve geri alma.
+        sim.ziyaretci_olayi_tanimla("PARA_ISTE", self._para_iste)
+        sim.ziyaretci_olayi_tanimla("ISTEK_YANITLA", self._istek_yanitla)
+        sim.ziyaretci_olayi_tanimla("ISTEK_IPTAL", self._istek_iptal)
+        # Düzenli ödeme talimatı verme ve kaldırma.
+        sim.ziyaretci_olayi_tanimla("TALIMAT_EKLE", self._talimat_ekle)
+        sim.ziyaretci_olayi_tanimla("TALIMAT_SIL", self._talimat_sil)
 
     @property
     def db(self):
@@ -74,9 +98,18 @@ class ZiyaretciServisi:
         musteri_id = self.sim.ziyaretci_olayi("MUSTERI_AC", {"ozet": anahtar_ozeti(anahtar), "tohum": secrets.token_hex(8)})
         return anahtar, musteri_id
 
+    # Alıcı "@takmaad" biçimindeyse olay kaydedilmeden önce kilit altında hesap numarasına çözülür.
     def havale(self, musteri_id: int, gonderen_hesap_id: int, alici_hesap_no: str, tutar_kurus: int, aciklama: str) -> IslemSonucu:
+        alici = alici_hesap_no.strip()
+        if alici.startswith("@"):
+            with self.sim.kilit:
+                self.sim.ziyaretci_denetimi()
+                alici_no = self._takma_ad_coz(alici[1:])
+                return self.sim.ziyaretci_olayi("HAVALE", {
+                    "musteri_id": musteri_id, "gonderen_hesap_id": gonderen_hesap_id, "alici_hesap_no": alici_no,
+                    "tutar_kurus": tutar_kurus, "aciklama": aciklama})
         return self.sim.ziyaretci_olayi("HAVALE", {
-            "musteri_id": musteri_id, "gonderen_hesap_id": gonderen_hesap_id, "alici_hesap_no": alici_hesap_no.strip().upper(),
+            "musteri_id": musteri_id, "gonderen_hesap_id": gonderen_hesap_id, "alici_hesap_no": alici.upper(),
             "tutar_kurus": tutar_kurus, "aciklama": aciklama})
 
     def kart_harcamasi(self, musteri_id: int, kart_id: int, is_yeri_id: int, tutar_kurus: int) -> IslemSonucu:
@@ -93,6 +126,11 @@ class ZiyaretciServisi:
     def kart_ayari(self, musteri_id: int, kart_id: int, internet_izni: bool | None, gunluk_limit_kurus: int | None) -> None:
         self.sim.ziyaretci_olayi("KART_AYARI", {"musteri_id": musteri_id, "kart_id": kart_id, "internet_izni": internet_izni,
                                                 "gunluk_limit_kurus": gunluk_limit_kurus})
+
+    # Müşterinin vadesiz hesabına takma ad tanımlar, değiştirir veya None ile kaldırır.
+    def takma_ad(self, musteri_id: int, ad: str | None) -> None:
+        temiz = ad.strip().lower() if isinstance(ad, str) else ad
+        self.sim.ziyaretci_olayi("TAKMA_AD", {"musteri_id": musteri_id, "ad": temiz})
 
     def bildirimler_okundu(self, musteri_id: int) -> None:
         self.sim.ziyaretci_olayi("BILDIRIMLER_OKUNDU", {"musteri_id": musteri_id})
@@ -111,6 +149,40 @@ class ZiyaretciServisi:
     def yatirim_vazgec(self, musteri_id: int, kimlik: str) -> AktarimSonucu:
         """Platformun işlemediği aktarımı kapatır: gönderim iade edilir, çekim iptal edilir."""
         return self.sim.ziyaretci_olayi("YATIRIM_VAZGEC", {"musteri_id": musteri_id, "kimlik": kimlik})
+
+    # Kumbaranın para üstü ayarı ve hedefi. Kumbara yoksa açılır. hedef_kurus None ise hedef kaldırılır.
+    def kumbara_ayari(self, musteri_id: int, para_ustu: bool, hedef_kurus: int | None) -> None:
+        self.sim.ziyaretci_olayi("KUMBARA_AYARI", {"musteri_id": musteri_id, "para_ustu": bool(para_ustu),
+                                                   "hedef_kurus": hedef_kurus})
+
+    # yon YATIR ise vadesizden kumbaraya, CEK ise kumbaradan vadesize aktarır.
+    def kumbara_aktar(self, musteri_id: int, yon: str, tutar_kurus: int) -> IslemSonucu:
+        return self.sim.ziyaretci_olayi("KUMBARA_AKTAR", {"musteri_id": musteri_id, "yon": yon, "tutar_kurus": tutar_kurus})
+
+    # Bir veya birden çok kişiden para ister. kendisi_dahil ise toplam, isteyen de sayılarak eşit bölünür.
+    def para_iste(self, musteri_id: int, hesap_nolar: list[str], toplam_kurus: int, aciklama: str,
+                  kendisi_dahil: bool) -> list[int]:
+        return self.sim.ziyaretci_olayi("PARA_ISTE", {
+            "musteri_id": musteri_id, "hesap_nolar": [h.strip().upper() for h in hesap_nolar], "toplam_kurus": toplam_kurus,
+            "aciklama": aciklama, "kendisi_dahil": bool(kendisi_dahil)})
+
+    # Ziyaretçiden istenen parayı öder (ode=True) ya da isteği reddeder.
+    def istek_yanitla(self, musteri_id: int, istek_id: int, ode: bool) -> IslemSonucu | None:
+        return self.sim.ziyaretci_olayi("ISTEK_YANITLA", {"musteri_id": musteri_id, "istek_id": istek_id, "ode": bool(ode)})
+
+    def istek_iptal(self, musteri_id: int, istek_id: int) -> None:
+        self.sim.ziyaretci_olayi("ISTEK_IPTAL", {"musteri_id": musteri_id, "istek_id": istek_id})
+
+    # HAVALE talimatı alici_hesap_no ve tutar ister; FATURA talimatı yalnız fatura kurumunu ister.
+    def talimat_ekle(self, musteri_id: int, tur: str, gun: int, alici_hesap_no: str | None = None,
+                     tutar_kurus: int | None = None, aciklama: str | None = None, is_yeri_id: int | None = None) -> int:
+        return self.sim.ziyaretci_olayi("TALIMAT_EKLE", {
+            "musteri_id": musteri_id, "tur": tur, "gun": gun,
+            "alici_hesap_no": alici_hesap_no.strip().upper() if alici_hesap_no else None,
+            "tutar_kurus": tutar_kurus, "aciklama": aciklama, "is_yeri_id": is_yeri_id})
+
+    def talimat_sil(self, musteri_id: int, talimat_id: int) -> None:
+        self.sim.ziyaretci_olayi("TALIMAT_SIL", {"musteri_id": musteri_id, "talimat_id": talimat_id})
 
     # ---------- olay uygulayıcıları (canlıda ve yeniden oynatmada aynı, kilit altında çalışır) ----------
 
@@ -164,9 +236,13 @@ class ZiyaretciServisi:
                               (veri["is_yeri_id"],)).fetchone()
         if yer is None:
             raise GecersizIstek("İş yeri bulunamadı")
-        return self.sim.motor.isle(IslemIstegi(
+        sonuc = self.sim.motor.isle(IslemIstegi(
             zaman, "KART_HARCAMA", "ZIYARETCI", kart["hesap_id"], yer["hesap_id"], veri["tutar_kurus"], yer["ad"],
             musteri_id=veri["musteri_id"], kart_id=veri["kart_id"], is_yeri_id=veri["is_yeri_id"]))
+        # Banka kartıyla yapılan harcamanın para üstü kumbaraya aktarılır. Bakiye yetmezse aktarım yapılmaz.
+        if sonuc.karar != "RET":
+            self._para_ustu(zaman, veri["musteri_id"], kart["hesap_id"], veri["tutar_kurus"])
+        return sonuc
 
     def _kredi_karti_odemesi(self, zaman: int, veri: dict) -> IslemSonucu:
         m = veri["musteri_id"]
@@ -316,6 +392,242 @@ class ZiyaretciServisi:
             self.db.executemany("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
                                 [(veri["musteri_id"], zaman, m) for m in mesajlar])
 
+    # ---------- kumbara ----------
+
+    # Müşterinin kumbarası; yoksa ve ac verilmişse açılır.
+    def _kumbara(self, musteri_id: int, zaman: int, ac: bool = False):
+        satir = self.db.execute("SELECT k.*, h.bakiye_kurus FROM kumbaralar k JOIN hesaplar h ON h.id = k.hesap_id"
+                                " WHERE k.musteri_id = ?", (musteri_id,)).fetchone()
+        if satir is not None or not ac:
+            return satir
+        with self.db:
+            hesap_id = hesap_ac(self.db, "BIRIKIM", "Kumbara", "MUSTERI", zaman, musteri_id, 0)
+            self.db.execute("INSERT INTO kumbaralar (musteri_id, hesap_id) VALUES (?, ?)", (musteri_id, hesap_id))
+        return self._kumbara(musteri_id, zaman)
+
+    def _kumbara_ayari(self, zaman: int, veri: dict) -> None:
+        hedef = veri.get("hedef_kurus")
+        if hedef is not None and not ISTEK_EN_AZ_KURUS <= hedef <= ISTEK_EN_FAZLA_KURUS:
+            raise GecersizIstek(f"Hedef {kurus_bicimle(ISTEK_EN_AZ_KURUS)} ile {kurus_bicimle(ISTEK_EN_FAZLA_KURUS)} arasında olmalı")
+        k = self._kumbara(veri["musteri_id"], zaman, ac=True)
+        with self.db:
+            self.db.execute("UPDATE kumbaralar SET para_ustu = ?, hedef_kurus = ? WHERE musteri_id = ?",
+                            (int(bool(veri["para_ustu"])), hedef, veri["musteri_id"]))
+            if bool(veri["para_ustu"]) != bool(k["para_ustu"]):
+                mesaj = ("Para üstü kumbaraya aktarılacak." if veri["para_ustu"]
+                         else "Para üstünün kumbaraya aktarılması durduruldu.")
+                self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                                (veri["musteri_id"], zaman, mesaj))
+
+    # Kumbaraya para girdikten sonra hedef ilk kez aşıldıysa müşteriye haber verilir.
+    def _kumbaraya_yatir(self, zaman: int, musteri_id: int, k, tutar: int, aciklama: str) -> IslemSonucu:
+        sonuc = self.sim.motor.isle(IslemIstegi(zaman, "KUMBARA", "ZIYARETCI", self._vadesiz(musteri_id), k["hesap_id"],
+                                                tutar, aciklama, musteri_id=musteri_id))
+        hedef = k["hedef_kurus"]
+        if sonuc.karar != "RET" and hedef is not None and k["bakiye_kurus"] < hedef <= k["bakiye_kurus"] + tutar:
+            with self.db:
+                self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                                (musteri_id, zaman, f"Tebrikler, kumbaranız {kurus_bicimle(hedef)} hedefine ulaştı."))
+        return sonuc
+
+    def _kumbara_aktar(self, zaman: int, veri: dict) -> IslemSonucu:
+        m, yon, tutar = veri["musteri_id"], veri["yon"], veri["tutar_kurus"]
+        if yon not in ("YATIR", "CEK"):
+            raise GecersizIstek("Geçersiz aktarım yönü")
+        k = self._kumbara(m, zaman, ac=yon == "YATIR")
+        if k is None:
+            raise GecersizIstek("Kumbara bulunamadı")
+        if yon == "YATIR":
+            return self._kumbaraya_yatir(zaman, m, k, tutar, "Kumbaraya aktarım")
+        return self.sim.motor.isle(IslemIstegi(zaman, "KUMBARA", "ZIYARETCI", k["hesap_id"], self._vadesiz(m), tutar,
+                                               "Kumbaradan çekim", musteri_id=m))
+
+    def _para_ustu(self, zaman: int, musteri_id: int, harcama_hesabi: int, tutar: int) -> None:
+        fark = -tutar % PARA_USTU_BIRIMI_KURUS
+        if fark == 0 or harcama_hesabi != self._vadesiz(musteri_id):
+            return
+        k = self._kumbara(musteri_id, zaman)
+        if k is None or not k["para_ustu"]:
+            return
+        bakiye = self.db.execute("SELECT bakiye_kurus FROM hesaplar WHERE id = ?", (harcama_hesabi,)).fetchone()[0]
+        if bakiye >= fark:
+            self._kumbaraya_yatir(zaman, musteri_id, k, fark, "Para üstü")
+
+    # ---------- para isteği ----------
+
+    # Hesap numarasının sahibi olan müşteri; yalnızca vadesiz hesaplar istek alabilir.
+    def _vadesiz_sahibi(self, hesap_no: str) -> int:
+        satir = self.db.execute("SELECT musteri_id FROM hesaplar WHERE numara = ? AND tur = 'VADESIZ'", (hesap_no,)).fetchone()
+        if satir is None:
+            raise GecersizIstek(f"{hesap_no} numaralı hesap bulunamadı")
+        return satir[0]
+
+    def _para_iste(self, zaman: int, veri: dict) -> list[int]:
+        m, toplam, nolar = veri["musteri_id"], veri["toplam_kurus"], veri["hesap_nolar"]
+        if veri["aciklama"] not in HAVALE_ACIKLAMALARI:
+            raise GecersizIstek("Açıklama listeden seçilmeli")
+        if not 1 <= len(nolar) <= EN_FAZLA_ISTEK_KISISI or len(set(nolar)) != len(nolar):
+            raise GecersizIstek(f"En az 1, en fazla {EN_FAZLA_ISTEK_KISISI} farklı kişi seçilmeli")
+        if not ISTEK_EN_AZ_KURUS <= toplam <= ISTEK_EN_FAZLA_KURUS:
+            raise GecersizIstek(f"Tutar {kurus_bicimle(ISTEK_EN_AZ_KURUS)} ile {kurus_bicimle(ISTEK_EN_FAZLA_KURUS)} arasında olmalı")
+        odeyenler = [self._vadesiz_sahibi(no) for no in nolar]
+        if m in odeyenler:
+            raise GecersizIstek("Kendinizden para isteyemezsiniz")
+        bekleyen = self.db.execute("SELECT COUNT(*) FROM para_istekleri WHERE isteyen_musteri_id = ? AND durum = 'BEKLIYOR'",
+                                   (m,)).fetchone()[0]
+        if bekleyen + len(odeyenler) > EN_FAZLA_BEKLEYEN_ISTEK:
+            raise GecersizIstek(f"En fazla {EN_FAZLA_BEKLEYEN_ISTEK} bekleyen isteğiniz olabilir")
+        # Eşit pay; bölünmeyen kuruşlar isteyen de pay alıyorsa onda kalır, almıyorsa ilk kişiye eklenir.
+        kisi = len(odeyenler) + (1 if veri["kendisi_dahil"] else 0)
+        pay = toplam // kisi
+        if pay < ISTEK_EN_AZ_KURUS:
+            raise GecersizIstek(f"Kişi başına düşen pay en az {kurus_bicimle(ISTEK_EN_AZ_KURUS)} olmalı")
+        paylar = [pay] * len(odeyenler)
+        if not veri["kendisi_dahil"]:
+            paylar[0] += toplam - pay * kisi
+        isteyen = self.db.execute("SELECT ad, soyad FROM musteriler WHERE id = ?", (m,)).fetchone()
+        kimlikler: list[int] = []
+        with self.db:
+            for odeyen, tutar in zip(odeyenler, paylar):
+                kimlik = self.db.execute(
+                    "INSERT INTO para_istekleri (isteyen_musteri_id, odeyen_musteri_id, tutar_kurus, aciklama, grup, olusturma)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (m, odeyen, tutar, veri["aciklama"], kimlikler[0] if kimlikler else None, zaman)).lastrowid
+                if len(odeyenler) > 1 and not kimlikler:
+                    self.db.execute("UPDATE para_istekleri SET grup = id WHERE id = ?", (kimlik,))
+                kimlikler.append(kimlik)
+                self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                                (odeyen, zaman, f"{isteyen['ad']} {isteyen['soyad']} sizden {kurus_bicimle(tutar)} istedi: "
+                                                f"{veri['aciklama']}"))
+        return kimlikler
+
+    def _bekleyen_istek(self, istek_id: int, alan: str, musteri_id: int):
+        istek = self.db.execute(f"SELECT * FROM para_istekleri WHERE id = ? AND {alan} = ?", (istek_id, musteri_id)).fetchone()
+        if istek is None:
+            raise GecersizIstek("İstek bulunamadı")
+        if istek["durum"] != "BEKLIYOR":
+            raise GecersizIstek("Bu istek artık beklemiyor")
+        return istek
+
+    def _istek_yanitla(self, zaman: int, veri: dict) -> IslemSonucu | None:
+        istek = self._bekleyen_istek(veri["istek_id"], "odeyen_musteri_id", veri["musteri_id"])
+        if veri["ode"]:
+            return istegi_ode(self.sim.motor, self.db, istek, zaman, "ZIYARETCI")
+        istegi_reddet(self.db, istek, zaman)
+        return None
+
+    def _istek_iptal(self, zaman: int, veri: dict) -> None:
+        istek = self._bekleyen_istek(veri["istek_id"], "isteyen_musteri_id", veri["musteri_id"])
+        with self.db:
+            self.db.execute("UPDATE para_istekleri SET durum = 'IPTAL', sonuc_zamani = ? WHERE id = ?", (zaman, istek["id"]))
+
+    # ---------- düzenli ödeme ----------
+
+    def _talimat_ekle(self, zaman: int, veri: dict) -> int:
+        m, tur, gun = veri["musteri_id"], veri["tur"], veri["gun"]
+        if tur not in ("HAVALE", "FATURA"):
+            raise GecersizIstek("Geçersiz talimat türü")
+        if not isinstance(gun, int) or not 1 <= gun <= 28:
+            raise GecersizIstek("Ödeme günü 1 ile 28 arasında olmalı")
+        aktif = self.db.execute("SELECT COUNT(*) FROM talimatlar WHERE musteri_id = ? AND aktif = 1", (m,)).fetchone()[0]
+        if aktif >= EN_FAZLA_TALIMAT:
+            raise GecersizIstek(f"En fazla {EN_FAZLA_TALIMAT} talimatınız olabilir")
+        alan_hesap = tutar = is_yeri = None
+        if tur == "HAVALE":
+            tutar, aciklama = veri.get("tutar_kurus"), veri.get("aciklama")
+            if aciklama not in HAVALE_ACIKLAMALARI:
+                raise GecersizIstek("Açıklama listeden seçilmeli")
+            if not isinstance(tutar, int) or not ISTEK_EN_AZ_KURUS <= tutar <= TALIMAT_EN_FAZLA_KURUS:
+                raise GecersizIstek(f"Tutar {kurus_bicimle(ISTEK_EN_AZ_KURUS)} ile {kurus_bicimle(TALIMAT_EN_FAZLA_KURUS)} arasında olmalı")
+            alici = self.db.execute("SELECT id, musteri_id FROM hesaplar WHERE numara = ? AND tur = 'VADESIZ'",
+                                    (veri.get("alici_hesap_no") or "",)).fetchone()
+            if alici is None:
+                raise GecersizIstek("Alıcı hesap bulunamadı")
+            if alici["musteri_id"] == m:
+                raise GecersizIstek("Kendi hesabınıza talimat verilemez")
+            alan_hesap = alici["id"]
+        else:
+            yer = self.db.execute("SELECT id, ad FROM is_yerleri WHERE id = ? AND kategori = 'FATURA'",
+                                  (veri.get("is_yeri_id"),)).fetchone()
+            if yer is None:
+                raise GecersizIstek("Fatura kurumu bulunamadı")
+            if self.db.execute("SELECT 1 FROM talimatlar WHERE musteri_id = ? AND is_yeri_id = ? AND aktif = 1",
+                               (m, yer["id"])).fetchone():
+                raise GecersizIstek("Bu kurum için zaten talimatınız var")
+            is_yeri, aciklama = yer["id"], f"{yer['ad']} faturası"
+        with self.db:
+            kimlik = self.db.execute(
+                "INSERT INTO talimatlar (musteri_id, tur, alan_hesap_id, is_yeri_id, tutar_kurus, gun, aciklama, olusturma)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (m, tur, alan_hesap, is_yeri, tutar, gun, aciklama, zaman)).lastrowid
+            self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                            (m, zaman, f"Düzenli ödeme talimatınız kaydedildi: her ayın {gun}. günü, {aciklama}."))
+        return kimlik
+
+    def _talimat_sil(self, zaman: int, veri: dict) -> None:
+        satir = self.db.execute("SELECT aktif FROM talimatlar WHERE id = ? AND musteri_id = ?",
+                                (veri["talimat_id"], veri["musteri_id"])).fetchone()
+        if satir is None or not satir["aktif"]:
+            raise GecersizIstek("Talimat bulunamadı")
+        with self.db:
+            self.db.execute("UPDATE talimatlar SET aktif = 0 WHERE id = ?", (veri["talimat_id"],))
+
     def _bildirimler_okundu(self, zaman: int, veri: dict) -> None:
         with self.db:
             self.db.execute("UPDATE bildirimler SET okundu = 1 WHERE musteri_id = ? AND zaman <= ?", (veri["musteri_id"], zaman))
+
+    # Takma adı alıcının vadesiz hesap numarasına çözer; bulunamazsa geçersiz istek hatası verir.
+    def _takma_ad_coz(self, ad: str) -> str:
+        temiz = ad.strip().lower()
+        satir = self.db.execute(
+            "SELECT h.numara FROM takma_adlar t JOIN hesaplar h ON h.id = t.hesap_id"
+            " WHERE t.ad = ? AND h.tur = 'VADESIZ'",
+            (temiz,),
+        ).fetchone()
+        if satir is None:
+            raise GecersizIstek("Bu takma ada sahip alıcı bulunamadı")
+        return satir["numara"]
+
+    # Takma ad tanımlama, değiştirme ve kaldırma olayını doğrular, uygular ve bildirim yazar.
+    def _takma_ad(self, zaman: int, veri: dict) -> None:
+        vadesiz = self.db.execute(
+            "SELECT id FROM hesaplar WHERE musteri_id = ? AND tur = 'VADESIZ'",
+            (veri["musteri_id"],),
+        ).fetchone()
+        if vadesiz is None:
+            raise GecersizIstek("Vadesiz hesap bulunamadı")
+        hesap_id = vadesiz["id"]
+        ad = veri.get("ad")
+        mevcut = self.db.execute("SELECT ad FROM takma_adlar WHERE hesap_id = ?", (hesap_id,)).fetchone()
+        if ad is None:
+            if mevcut is None:
+                return
+            with self.db:
+                self.db.execute("DELETE FROM takma_adlar WHERE hesap_id = ?", (hesap_id,))
+                self.db.execute(
+                    "INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                    (veri["musteri_id"], zaman, f"Vadesiz hesabınızdaki @{mevcut['ad']} takma adı kaldırıldı."),
+                )
+            return
+        if not isinstance(ad, str):
+            raise GecersizIstek("Takma ad metin olmalı")
+        yeni = ad.strip().lower()
+        if not TAKMA_AD_DESENI.fullmatch(yeni):
+            raise GecersizIstek("Takma ad harfle başlamalı, 3-20 karakter olmalı ve yalnızca a-z, 0-9, nokta veya alt çizgi içermelidir")
+        sahip = self.db.execute("SELECT hesap_id FROM takma_adlar WHERE ad = ?", (yeni,)).fetchone()
+        if sahip is not None and sahip["hesap_id"] != hesap_id:
+            raise GecersizIstek("Bu takma ad başka bir hesap tarafından kullanılıyor")
+        if mevcut is not None and mevcut["ad"] == yeni:
+            return
+        with self.db:
+            if mevcut is not None:
+                self.db.execute("DELETE FROM takma_adlar WHERE hesap_id = ?", (hesap_id,))
+            self.db.execute("INSERT INTO takma_adlar (ad, hesap_id) VALUES (?, ?)", (yeni, hesap_id))
+            mesaj = (
+                f"Vadesiz hesabınıza @{yeni} takma adı tanımlandı."
+                if mevcut is None
+                else f"Takma adınız @{yeni} olarak değiştirildi."
+            )
+            self.db.execute(
+                "INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                (veri["musteri_id"], zaman, mesaj),
+            )

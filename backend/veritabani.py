@@ -11,18 +11,25 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 3
+SEMA_SURUMU = 4
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
-YUKSELTILEBILIR_SURUMLER = (2,)
+# Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
+# temel veritabanı yeniden üretilmelidir.
+YUKSELTILEBILIR_SURUMLER = ()
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
-HESAP_TURLERI = ("VADESIZ", "KREDI_KARTI", "IS_YERI", "SISTEM")
+# BIRIKIM, müşterinin kumbara hesabıdır.
+HESAP_TURLERI = ("VADESIZ", "KREDI_KARTI", "IS_YERI", "SISTEM", "BIRIKIM")
 KART_TURLERI = ("BANKA", "KREDI")
 KART_DURUMLARI = ("AKTIF", "BLOKE")
 MUSTERI_PROFILLERI = ("OGRENCI", "BEYAZ_YAKA", "MAVI_YAKA", "ESNAF", "EMEKLI")
 ISLEM_TURLERI = ("ACILIS", "MAAS", "KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "KREDI_KARTI_ODEME",
-                 "YATIRIM_GONDER", "YATIRIM_CEK", "YATIRIM_IADE")
+                 "YATIRIM_GONDER", "YATIRIM_CEK", "YATIRIM_IADE", "KUMBARA")
+# Para isteğinin durumları.
+ISTEK_DURUMLARI = ("BEKLIYOR", "ODENDI", "REDDEDILDI", "IPTAL")
+# Düzenli ödeme talimatı türleri.
+TALIMAT_TURLERI = ("HAVALE", "FATURA")
 AKTARIM_YONLERI = ("GONDER", "CEK")
 AKTARIM_DURUMLARI = ("BEKLIYOR", "TAMAM", "IADE", "IPTAL")
 KARARLAR = ("ONAY", "UYARI", "RET")
@@ -88,6 +95,12 @@ CREATE INDEX IF NOT EXISTS kartlar_musteri ON kartlar(musteri_id);
 CREATE TABLE IF NOT EXISTS kart_ayarlari (
     kart_id INTEGER PRIMARY KEY REFERENCES kartlar(id),
     internet_izni INTEGER NOT NULL DEFAULT 1 CHECK (internet_izni IN (0, 1))
+);
+
+-- Müşterilerin vadesiz hesaplarına tanımladığı kolay adres (takma ad) kayıtları.
+CREATE TABLE IF NOT EXISTS takma_adlar (
+    ad TEXT PRIMARY KEY,
+    hesap_id INTEGER NOT NULL UNIQUE REFERENCES hesaplar(id)
 );
 
 -- Kurgusal iş yerleri. Kartla yapılan harcamalar bu iş yerlerinin hesaplarına gider.
@@ -186,6 +199,53 @@ CREATE TABLE IF NOT EXISTS yatirim_aktarimlari (
     CHECK (durum <> 'TAMAM' OR islem_id IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS yatirim_aktarimlari_musteri ON yatirim_aktarimlari(musteri_id, olusturma);
+
+-- Müşterinin kumbarası. Para BIRIKIM türündeki kendi hesabında durur.
+-- para_ustu açıkken banka kartıyla yapılan her harcama bir sonraki 10 TL'ye yuvarlanır, fark kumbaraya aktarılır.
+CREATE TABLE IF NOT EXISTS kumbaralar (
+    musteri_id INTEGER PRIMARY KEY REFERENCES musteriler(id),
+    hesap_id INTEGER NOT NULL UNIQUE REFERENCES hesaplar(id),
+    para_ustu INTEGER NOT NULL DEFAULT 0 CHECK (para_ustu IN (0, 1)),
+    hedef_kurus INTEGER CHECK (hedef_kurus IS NULL OR hedef_kurus > 0)
+);
+
+-- Bir müşterinin başka bir müşteriden istediği para. Bölüşülen bir hesapta her kişiye ayrı istek açılır,
+-- aynı bölüşmenin istekleri grup alanında ilk isteğin kimliğini taşır. Ödenen isteğin havalesi islem_id'dedir.
+CREATE TABLE IF NOT EXISTS para_istekleri (
+    id INTEGER PRIMARY KEY,
+    isteyen_musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    odeyen_musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    tutar_kurus INTEGER NOT NULL CHECK (tutar_kurus > 0),
+    aciklama TEXT NOT NULL,
+    durum TEXT NOT NULL DEFAULT 'BEKLIYOR' CHECK (durum IN ({_secenekler(ISTEK_DURUMLARI)})),
+    grup INTEGER REFERENCES para_istekleri(id),
+    olusturma INTEGER NOT NULL,
+    sonuc_zamani INTEGER,
+    islem_id INTEGER REFERENCES islemler(id),
+    CHECK (isteyen_musteri_id <> odeyen_musteri_id),
+    CHECK ((durum = 'ODENDI') = (islem_id IS NOT NULL)),
+    CHECK ((durum = 'BEKLIYOR') = (sonuc_zamani IS NULL))
+);
+CREATE INDEX IF NOT EXISTS para_istekleri_odeyen ON para_istekleri(odeyen_musteri_id, durum);
+CREATE INDEX IF NOT EXISTS para_istekleri_isteyen ON para_istekleri(isteyen_musteri_id, olusturma);
+
+-- Müşterinin düzenli ödeme talimatları. Her ayın belirtilen gününde simülasyon tarafından çalıştırılır.
+-- HAVALE talimatı sabit tutarı bir hesaba gönderir; FATURA talimatı o ay gelen faturayı kurumuna öder.
+CREATE TABLE IF NOT EXISTS talimatlar (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    tur TEXT NOT NULL CHECK (tur IN ({_secenekler(TALIMAT_TURLERI)})),
+    alan_hesap_id INTEGER REFERENCES hesaplar(id),
+    is_yeri_id INTEGER REFERENCES is_yerleri(id),
+    tutar_kurus INTEGER CHECK (tutar_kurus IS NULL OR tutar_kurus > 0),
+    gun INTEGER NOT NULL CHECK (gun BETWEEN 1 AND 28),
+    aciklama TEXT NOT NULL,
+    aktif INTEGER NOT NULL DEFAULT 1 CHECK (aktif IN (0, 1)),
+    olusturma INTEGER NOT NULL,
+    CHECK ((tur = 'HAVALE') = (alan_hesap_id IS NOT NULL AND tutar_kurus IS NOT NULL)),
+    CHECK ((tur = 'FATURA') = (is_yeri_id IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS talimatlar_musteri ON talimatlar(musteri_id);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

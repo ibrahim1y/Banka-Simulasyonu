@@ -52,6 +52,44 @@ class KartAyariIstegi(BaseModel):
     gunluk_limit_kurus: int | None = Field(default=None, gt=0, le=EN_YUKSEK_TUTAR_KURUS)
 
 
+# Vadesiz hesaba takma ad tanımlama, değiştirme veya kaldırma (None) isteği.
+class TakmaAdIstegi(BaseModel):
+    ad: str | None = Field(default=None, max_length=100)
+
+
+# Kumbara ayarı; hedef_kurus boşsa hedef kaldırılır.
+class KumbaraAyariIstegi(BaseModel):
+    para_ustu: bool
+    hedef_kurus: int | None = Field(default=None, gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+
+
+class KumbaraAktarimIstegi(BaseModel):
+    yon: Literal["YATIR", "CEK"]
+    tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+
+
+# Bir veya birden çok hesaptan para isteme; kendisi_dahil ise toplam isteyenle birlikte bölünür.
+class ParaIstegi(BaseModel):
+    hesap_nolar: list[str] = Field(min_length=1, max_length=10)
+    toplam_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    aciklama: str = Field(max_length=40)
+    kendisi_dahil: bool = False
+
+
+class IstekYanitiIstegi(BaseModel):
+    ode: bool
+
+
+# HAVALE talimatı alıcı, tutar ve açıklama ister; FATURA talimatı fatura kurumunu ister.
+class TalimatIstegi(BaseModel):
+    tur: Literal["HAVALE", "FATURA"]
+    gun: int = Field(ge=1, le=28)
+    alici_hesap_no: str | None = Field(default=None, max_length=30)
+    tutar_kurus: int | None = Field(default=None, gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    aciklama: str | None = Field(default=None, max_length=40)
+    is_yeri_id: int | None = None
+
+
 def ziyaretci_acik(sim=Depends(simulasyon)) -> None:
     """Yetişme sürerken veya olay günlüğü yokken ziyaretçi müşterileri veritabanında bulunmaz. Bu durumda anahtar
     "tanınmadı" (401) denmez, "şu an hizmet verilemiyor" (503) denir; arayüz 401'de anahtarı sildiği için bu ayrım önemlidir."""
@@ -107,6 +145,9 @@ def get_ben(db=Depends(okuma_db), m: int = Depends(musteri)):
     detay["havale_aciklamalari"] = list(HAVALE_ACIKLAMALARI)
     # Arayüz kart limiti alanını bu aralıkla sınırlar.
     detay["kart_limit_araligi"] = {"en_az_kurus": KART_LIMIT_ALT_SINIRI_KURUS, "en_cok_kurus": KART_LIMIT_UST_SINIRLARI}
+    # Kumbara henüz açılmadıysa None döner.
+    detay["kumbara"] = sorgular.kumbara(db, m)
+    return detay
     return detay
 
 
@@ -186,3 +227,70 @@ def post_kart_durumu(kart_id: int, istek: KartDurumuIstegi, m: int = Depends(mus
 @router.post("/ben/kartlar/{kart_id}/ayar", status_code=204)
 def post_kart_ayari(kart_id: int, istek: KartAyariIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     _calistir(s.kart_ayari, m, kart_id, istek.internet_izni, istek.gunluk_limit_kurus)
+
+
+# Müşterinin kendi vadesiz hesabına takma ad tanımlar, değiştirir veya kaldırır.
+@router.post("/ben/takma-ad", status_code=204)
+def post_takma_ad(istek: TakmaAdIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.takma_ad, m, istek.ad)
+
+
+# Havale öncesi takma adın kime ait olduğunu maskeli ad ve son 4 haneyle döner.
+@router.get("/ben/takma-ad/{ad}")
+def get_takma_ad(ad: str, db=Depends(okuma_db), _m: int = Depends(musteri)):
+    bilgi = sorgular.takma_ad_sorgula(db, ad)
+    if bilgi is None:
+        raise HTTPException(404, "Bu takma ada sahip alıcı bulunamadı")
+    return bilgi
+
+
+# Kumbara ayarı ve kumbaraya ya da kumbaradan aktarım.
+@router.post("/ben/kumbara/ayar", status_code=204)
+def post_kumbara_ayari(istek: KumbaraAyariIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.kumbara_ayari, m, istek.para_ustu, istek.hedef_kurus)
+
+
+@router.post("/ben/kumbara/aktar")
+def post_kumbara_aktar(istek: KumbaraAktarimIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _sonuc(_calistir(s.kumbara_aktar, m, istek.yon, istek.tutar_kurus))
+
+
+# Gelen ve giden para istekleri, yeni istek, yanıtlama ve geri alma.
+@router.get("/ben/istekler")
+def get_istekler(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return sorgular.para_istekleri(db, m)
+
+
+@router.post("/ben/istekler", status_code=201)
+def post_istek(istek: ParaIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return {"istek_idleri": _calistir(s.para_iste, m, istek.hesap_nolar, istek.toplam_kurus, istek.aciklama,
+                                      istek.kendisi_dahil)}
+
+
+@router.post("/ben/istekler/{istek_id}/yanitla")
+def post_istek_yanitla(istek_id: int, istek: IstekYanitiIstegi, m: int = Depends(musteri),
+                       s: ZiyaretciServisi = Depends(servis)):
+    sonuc = _calistir(s.istek_yanitla, m, istek_id, istek.ode)
+    return None if sonuc is None else _sonuc(sonuc)
+
+
+@router.post("/ben/istekler/{istek_id}/iptal", status_code=204)
+def post_istek_iptal(istek_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.istek_iptal, m, istek_id)
+
+
+# Düzenli ödeme talimatlarının listesi, yeni talimat ve talimatı kaldırma.
+@router.get("/ben/talimatlar")
+def get_talimatlar(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return sorgular.talimatlar(db, m)
+
+
+@router.post("/ben/talimatlar", status_code=201)
+def post_talimat(istek: TalimatIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return {"talimat_id": _calistir(s.talimat_ekle, m, istek.tur, istek.gun, istek.alici_hesap_no, istek.tutar_kurus,
+                                    istek.aciklama, istek.is_yeri_id)}
+
+
+@router.post("/ben/talimatlar/{talimat_id}/sil", status_code=204)
+def post_talimat_sil(talimat_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.talimat_sil, m, talimat_id)

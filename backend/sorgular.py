@@ -35,6 +35,32 @@ def kart_maskele(numara: str) -> str:
     return f"•••• •••• •••• {numara[-4:]}"
 
 
+# Alıcının ad ve soyadını havale önizlemesi için baş harfleri kalacak biçimde maskeler.
+def ad_maskele(ad: str, soyad: str) -> str:
+    parcalar = [p for p in f"{ad} {soyad}".split() if p]
+    return " ".join(f"{p[0]}***" for p in parcalar)
+
+
+# Takma adın bağlı olduğu alıcının maskeli adını ve maskeli hesap numarasını döner.
+def takma_ad_sorgula(db: sqlite3.Connection, ad: str) -> dict | None:
+    temiz = ad.strip().lstrip("@").lower()
+    satir = db.execute(
+        "SELECT t.ad, m.ad AS musteri_ad, m.soyad AS musteri_soyad, h.numara AS hesap_no"
+        " FROM takma_adlar t"
+        " JOIN hesaplar h ON h.id = t.hesap_id"
+        " JOIN musteriler m ON m.id = h.musteri_id"
+        " WHERE t.ad = ? AND h.tur = 'VADESIZ'",
+        (temiz,),
+    ).fetchone()
+    if satir is None:
+        return None
+    return {
+        "ad": satir["ad"],
+        "alici_ad": ad_maskele(satir["musteri_ad"], satir["musteri_soyad"]),
+        "hesap_no": f"•••• {satir['hesap_no'][-4:]}",
+    }
+
+
 def _islemleri_bicimle(db: sqlite3.Connection, satirlar: list[sqlite3.Row]) -> list[dict]:
     if not satirlar:
         return []
@@ -183,7 +209,19 @@ def musteri_detayi(db: sqlite3.Connection, musteri_id: int) -> dict | None:
         "SELECT m.id, m.ad, m.soyad, t.iliski, h.numara AS hesap_no FROM tanidiklar t"
         " JOIN musteriler m ON m.id = t.tanidik_id JOIN hesaplar h ON h.musteri_id = m.id AND h.tur = 'VADESIZ'"
         " WHERE t.musteri_id = ? ORDER BY m.ad, m.soyad", (musteri_id,))]
-    return {**dict(musteri), "hesaplar": hesaplar, "kartlar": kartlar, "tanidiklar": tanidiklar}
+    # Müşterinin vadesiz hesabına tanımlı takma adı detay yanıtına eklenir.
+    takma_ad_satir = db.execute(
+        "SELECT t.ad FROM takma_adlar t JOIN hesaplar h ON h.id = t.hesap_id"
+        " WHERE h.musteri_id = ? AND h.tur = 'VADESIZ'",
+        (musteri_id,),
+    ).fetchone()
+    return {
+        **dict(musteri),
+        "hesaplar": hesaplar,
+        "kartlar": kartlar,
+        "tanidiklar": tanidiklar,
+        "takma_ad": takma_ad_satir["ad"] if takma_ad_satir else None,
+    }
 
 
 def is_yerleri(db: sqlite3.Connection, kategori: str | None = None) -> list[dict]:
@@ -278,3 +316,34 @@ def harcama_analizi(db: sqlite3.Connection, musteri_id: int, ay_sayisi: int = 6)
         "gecen_ay_ayni_donem_gider_kurus": gecen_ay_ayni_donem,
         "kategoriler": sorted(kategoriler.values(), key=lambda k: (-k["bu_ay_kurus"], -k["gecen_ay_kurus"], k["kategori"])),
     }
+
+
+# Müşterinin kumbarası; açılmamışsa None.
+def kumbara(db: sqlite3.Connection, musteri_id: int) -> dict | None:
+    satir = db.execute("SELECT k.hesap_id, h.numara, h.bakiye_kurus, k.para_ustu, k.hedef_kurus FROM kumbaralar k"
+                       " JOIN hesaplar h ON h.id = k.hesap_id WHERE k.musteri_id = ?", (musteri_id,)).fetchone()
+    if satir is None:
+        return None
+    return {**dict(satir), "para_ustu": bool(satir["para_ustu"])}
+
+
+# Müşteriden istenen (gelen) ve müşterinin istediği (giden) son istekler, karşı tarafın adıyla.
+def para_istekleri(db: sqlite3.Connection, musteri_id: int, adet: int = 50) -> dict:
+    def liste(kendi: str, karsi: str) -> list[dict]:
+        return [dict(s) for s in db.execute(
+            f"SELECT p.id, p.tutar_kurus, p.aciklama, p.durum, p.grup, p.olusturma, p.sonuc_zamani,"
+            f" m.ad || ' ' || m.soyad AS karsi_taraf, h.numara AS karsi_hesap_no FROM para_istekleri p"
+            f" JOIN musteriler m ON m.id = p.{karsi} JOIN hesaplar h ON h.musteri_id = m.id AND h.tur = 'VADESIZ'"
+            f" WHERE p.{kendi} = ? ORDER BY p.durum <> 'BEKLIYOR', p.id DESC LIMIT ?", (musteri_id, adet))]
+    return {"gelen": liste("odeyen_musteri_id", "isteyen_musteri_id"),
+            "giden": liste("isteyen_musteri_id", "odeyen_musteri_id")}
+
+
+# Müşterinin yürürlükteki düzenli ödeme talimatları. Alıcı, havalede hesap sahibi, faturada kurumdur.
+def talimatlar(db: sqlite3.Connection, musteri_id: int) -> list[dict]:
+    return [dict(s) for s in db.execute(
+        "SELECT t.id, t.tur, t.gun, t.tutar_kurus, t.aciklama, t.olusturma, t.is_yeri_id,"
+        " COALESCE(y.ad, m.ad || ' ' || m.soyad) AS alici, h.numara AS alici_hesap_no FROM talimatlar t"
+        " LEFT JOIN hesaplar h ON h.id = t.alan_hesap_id LEFT JOIN musteriler m ON m.id = h.musteri_id"
+        " LEFT JOIN is_yerleri y ON y.id = t.is_yeri_id WHERE t.musteri_id = ? AND t.aktif = 1 ORDER BY t.gun, t.id",
+        (musteri_id,))]

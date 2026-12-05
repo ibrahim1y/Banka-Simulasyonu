@@ -1,8 +1,8 @@
 // Kredi kartı ekstresi, asgari ödeme, ekstre geçmişi ve taksitler bileşeni.
-import { useState } from 'react';
-import { apiGonder } from '../../api.js';
+// Hızlı ödeme düğmeleri artık doğrudan ödeme yerine kart borcu ödeme sayfasına yönlendirir.
+import { useNavigate } from 'react-router';
 import { tarihBicimle } from '../../bicim.js';
-import { HataKutusu, Kutu, SonucKutusu, birincilDugme, ikincilDugme } from '../../bilesenler/ortak.jsx';
+import { Kutu, birincilDugme, ikincilDugme } from '../../bilesenler/ortak.jsx';
 import {
   EKSTRE_DURUM_RENKLERI,
   ekstreDurumEtiketi,
@@ -13,6 +13,7 @@ import {
   sonrakiKesimTarihi,
 } from '../../ekstre.js';
 import { gizliBicimle, useGizli } from '../../gizli.js';
+import { kartOdemeYolu } from '../../kartOdeme.js';
 import { kurusuBicimle } from '../../para.js';
 
 // Ekstre durumunu renkli rozet olarak gösterir.
@@ -29,12 +30,9 @@ function EkstreDurumRozeti({ durum }) {
 }
 
 // Kredi kartı limit özeti, son ekstre, hızlı ödeme düğmeleri, ekstre geçmişi ve taksit listesi.
-export default function KrediKartiEkstresi({ ekstre, simdi, yenile }) {
-  // Hangi ödeme düğmesinin çalıştığı tutulur ('asgari' | 'donem' | 'tum'); "Ödeniyor…" yalnız onda yazar.
-  const [bekleyen, setBekleyen] = useState(null);
-  const bekliyor = bekleyen !== null;
-  const [sonuc, setSonuc] = useState(null);
-  const [hata, setHata] = useState(null);
+// Ödeme onayı ayrı sayfaya taşındığından yerel gönderim durumları kaldırıldı.
+export default function KrediKartiEkstresi({ ekstre, simdi }) {
+  const navigate = useNavigate();
   const gizli = useGizli();
 
   if (!ekstre) return null;
@@ -48,24 +46,10 @@ export default function KrediKartiEkstresi({ ekstre, simdi, yenile }) {
   const taksitler = ekstre.taksitler ?? [];
   const ekstreler = ekstre.ekstreler ?? [];
 
-  // Seçilen ödeme seçeneği için kullanıcıdan onay alıp kredi kartı borç ödemesini gönderir.
-  // Gizlilik modu açıkken onay metninde de tutar gizlenir.
-  const odemeYap = async (kod, etiketMetni, tutarKurus) => {
+  // Hızlı ödeme düğmesi tıklandığında ilgili seçenekle kart borcu ödeme sayfası açılır.
+  const odemeSayfasinaGit = (kod, tutarKurus) => {
     if (tutarKurus <= 0) return;
-    const onayMetni = `${etiketMetni} için vadesiz hesabınızdan ${gizliBicimle(gizli, kurusuBicimle(tutarKurus))} ödenecek. Devam edilsin mi?`;
-    if (!window.confirm(onayMetni)) return;
-    setBekleyen(kod);
-    setHata(null);
-    setSonuc(null);
-    try {
-      const yanit = await apiGonder('/api/ben/kredi-karti-odeme', { tutar_kurus: tutarKurus });
-      setSonuc(yanit);
-      await yenile();
-    } catch (e) {
-      setHata(e.message);
-    } finally {
-      setBekleyen(null);
-    }
+    navigate(kartOdemeYolu(kod));
   };
 
   return (
@@ -187,38 +171,35 @@ export default function KrediKartiEkstresi({ ekstre, simdi, yenile }) {
         )}
 
         {/* Asgari, dönem borcu ve tüm borç için hızlı ödeme düğmeleri. */}
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={bekliyor || asgariKalan <= 0}
-              onClick={() => odemeYap('asgari', 'Asgari ödeme', asgariKalan)}
-              className={ikincilDugme}
-            >
-              {bekleyen === 'asgari' ? 'Ödeniyor…' : 'Asgariyi öde'}
-              {bekleyen !== 'asgari' && asgariKalan > 0 && ` (${gizliBicimle(gizli, kurusuBicimle(asgariKalan))})`}
-            </button>
-            <button
-              type="button"
-              disabled={bekliyor || donemKalan <= 0}
-              onClick={() => odemeYap('donem', 'Dönem borcu ödemesi', donemKalan)}
-              className={ikincilDugme}
-            >
-              {bekleyen === 'donem' ? 'Ödeniyor…' : 'Dönem borcunu öde'}
-              {bekleyen !== 'donem' && donemKalan > 0 && ` (${gizliBicimle(gizli, kurusuBicimle(donemKalan))})`}
-            </button>
-            <button
-              type="button"
-              disabled={bekliyor || tumBorc <= 0}
-              onClick={() => odemeYap('tum', 'Tüm borç ödemesi', tumBorc)}
-              className={birincilDugme}
-            >
-              {bekleyen === 'tum' ? 'Ödeniyor…' : 'Tüm borcu öde'}
-              {bekleyen !== 'tum' && tumBorc > 0 && ` (${gizliBicimle(gizli, kurusuBicimle(tumBorc))})`}
-            </button>
-          </div>
-          {hata && <HataKutusu mesaj={hata} />}
-          <SonucKutusu sonuc={sonuc} />
+        {/* Düğmeler ilgili seçenekle kart borcu ödeme sayfasına yönlendirir. */}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={asgariKalan <= 0}
+            onClick={() => odemeSayfasinaGit('asgari', asgariKalan)}
+            className={ikincilDugme}
+          >
+            Asgariyi öde
+            {asgariKalan > 0 && ` (${gizliBicimle(gizli, kurusuBicimle(asgariKalan))})`}
+          </button>
+          <button
+            type="button"
+            disabled={donemKalan <= 0}
+            onClick={() => odemeSayfasinaGit('donem', donemKalan)}
+            className={ikincilDugme}
+          >
+            Dönem borcunu öde
+            {donemKalan > 0 && ` (${gizliBicimle(gizli, kurusuBicimle(donemKalan))})`}
+          </button>
+          <button
+            type="button"
+            disabled={tumBorc <= 0}
+            onClick={() => odemeSayfasinaGit('tum', tumBorc)}
+            className={birincilDugme}
+          >
+            Tüm borcu öde
+            {tumBorc > 0 && ` (${gizliBicimle(gizli, kurusuBicimle(tumBorc))})`}
+          </button>
         </div>
 
         {/* Devam eden taksitli kart harcamaları listesi. */}

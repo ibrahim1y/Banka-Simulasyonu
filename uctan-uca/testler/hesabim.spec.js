@@ -114,10 +114,51 @@ test('kredi kartı borcu oluşur ve ödenir', async ({ page }) => {
   await form.getByRole('tab', { name: 'Kart borcu öde' }).click();
   await expect(form).toContainText('Güncel borç: ₺400,00');
   await form.getByRole('button', { name: 'Tamamını yaz' }).click();
+  // Kart borcu ödemesi artık ayrı ödeme sayfasında özetlenip onaylanır.
   await form.getByRole('button', { name: 'Borcu öde' }).click();
-  await expect(form.getByRole('status')).toContainText('İşlem onaylandı.');
-  await expect(form).toContainText('Ödenecek borcunuz yok.');
+  await expect(page).toHaveURL(/\/kartlar\/borc-ode/);
+  await expect(page.getByRole('heading', { name: 'Kart borcu ödeme', level: 1 })).toBeVisible();
+  const ozet = kutu(page, 'Ödeme özeti');
+  await expect(ozet).toContainText('Toplam borç');
+  await expect(ozet).toContainText('Ödenecek tutar');
+  await expect(ozet).toContainText('Ödeme sonrası kalan borç');
+  await expect(ozet).toContainText('Ödemenin yapılacağı hesap');
+  await expect(ozet).toContainText('₺400,00');
+  await expect(ozet).toContainText('₺0,00');
+
+  await page.getByRole('button', { name: 'Onayla', exact: true }).click();
+  const sonuc = page.getByRole('status');
+  await expect(sonuc).toContainText('Ödeme tamamlandı');
+  await expect(sonuc).toContainText('₺400,00');
+  await expect(sonuc).toContainText('₺0,00');
+
+  await page.getByRole('link', { name: 'Kartlara dön', exact: true }).first().click();
+  await expect(kutu(page, 'Kart borcu öde')).toContainText('Ödenecek borcunuz yok.');
   await expect(page.getByText('₺24.600,00').first()).toBeVisible();
+});
+
+// Bakiyeyi aşan başka tutar girilince uygulama içi uyarı gösterildiği ve Onayla düğmesinin pasif olduğu sınanır.
+test('kart borcu ödemede bakiyeyi aşan tutar uyarılır ve Onayla pasif kalır', async ({ page }) => {
+  await musteriOlustur(page);
+  await bolumeGit(page, 'Ödemeler');
+  const form = kutu(page, 'İşlem yap');
+  await form.getByRole('tab', { name: 'Kartla öde' }).click();
+  await expect(form.getByLabel('İş yeri')).toBeEnabled();
+  const kart = form.getByRole('combobox').first();
+  await kart.selectOption({ value: await kart.locator('option', { hasText: 'Kredi kartı' }).getAttribute('value') });
+  await form.getByLabel('Tutar (TL)').fill('400');
+  await form.getByRole('button', { name: 'Öde', exact: true }).click();
+  await expect(form.getByRole('status')).toContainText('İşlem onaylandı.');
+
+  await bolumeGit(page, 'Kartlar');
+  await kutu(page, 'Kredi kartı ekstresi').getByRole('button', { name: /Tüm borcu öde/ }).click();
+  await expect(page).toHaveURL(/\/kartlar\/borc-ode/);
+  await expect(page.getByRole('heading', { name: 'Kart borcu ödeme', level: 1 })).toBeVisible();
+
+  await page.getByRole('radio', { name: /Başka tutar/ }).check();
+  await page.getByLabel('Tutar (TL)').fill('30.000');
+  await expect(page.getByRole('alert')).toContainText('vadesiz hesap bakiyesini aşıyor');
+  await expect(page.getByRole('button', { name: 'Onayla', exact: true })).toBeDisabled();
 });
 
 test('bildirimler açılınca okundu sayılır', async ({ page }) => {
@@ -215,8 +256,14 @@ test('hazır geçmişli müşteride kredi ön değerlendirmesi ve başvurusu ça
   await expect(basvuruKutu.getByText('Ön değerlendirme sonucu')).toBeVisible();
   await expect(basvuruKutu).toContainText(/Onaylanabilir|Karşı teklif|Uygun değil/);
 
-  page.once('dialog', (diyalog) => diyalog.accept());
+  // Başvuru onayı tarayıcı kutusu yerine uygulama içi dialog penceresinden verilir.
   await basvuruKutu.getByRole('button', { name: 'Başvur', exact: true }).click();
+  const onayPenceresi = page.getByRole('dialog', { name: 'Kredi başvurusunu onayla' });
+  await expect(onayPenceresi).toBeVisible();
+  await expect(onayPenceresi).toContainText('₺10.000,00');
+  await expect(onayPenceresi).toContainText('12 ay');
+  await onayPenceresi.getByRole('button', { name: 'Onayla', exact: true }).click();
+  await expect(onayPenceresi).toHaveCount(0);
   await expect(basvuruKutu.getByRole('status')).toContainText(/onaylandı|karşı teklif|uygun görülmedi/i);
 
   const gecmisKutu = kutu(page, 'Başvuru geçmişi');
@@ -234,4 +281,36 @@ test('geliri olmayan boş müşteride kredi ön değerlendirmesi uygun değil d�
   await expect(basvuruKutu.getByText('Ön değerlendirme sonucu')).toBeVisible();
   await expect(basvuruKutu).toContainText('Uygun değil');
   await expect(basvuruKutu).toContainText(/gelir/i);
+});
+
+// Sanal kart silme onay penceresinde Vazgeç ve Escape ile işlemin iptal edildiği sınanır.
+test('sanal kart silme onay penceresi Vazgeç ve Escape ile kapanır, kart silinmez', async ({ page }) => {
+  await musteriOlustur(page);
+  await bolumeGit(page, 'Kartlar');
+  const kartlar = kutu(page, 'Kartlarım');
+  await kartlar.getByRole('button', { name: 'Sanal kart oluştur', exact: true }).click();
+  await expect(kartlar.getByText('Yalnızca internet')).toBeVisible();
+
+  let silIstegi = false;
+  page.on('request', (istek) => {
+    if (istek.url().includes('/sanal-kart/') && istek.url().endsWith('/sil')) silIstegi = true;
+  });
+
+  const silDugmesi = kartlar.getByRole('button', { name: 'Sil', exact: true });
+  await silDugmesi.click();
+  const pencere = page.getByRole('alertdialog', { name: 'Sanal kartı sil' });
+  await expect(pencere).toBeVisible();
+  await expect(pencere.getByRole('button', { name: 'Vazgeç', exact: true })).toBeFocused();
+  await pencere.getByRole('button', { name: 'Vazgeç', exact: true }).click();
+  await expect(pencere).toHaveCount(0);
+  await expect(kartlar.getByText('Yalnızca internet')).toBeVisible();
+  await expect(silDugmesi).toBeFocused();
+
+  await silDugmesi.click();
+  await expect(pencere).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(pencere).toHaveCount(0);
+  await expect(kartlar.getByText('Yalnızca internet')).toBeVisible();
+  await expect(silDugmesi).toBeFocused();
+  expect(silIstegi).toBe(false);
 });

@@ -2,7 +2,10 @@ import { useState } from 'react';
 import { apiGonder } from '../../api.js';
 // Sanal kart dahil kart türü etiketleri ortak sözlükten alınır.
 import { KART_TURLERI, etiket } from '../../bicim.js';
+// Sanal kart silme onayı ve gizlilik maskelemesi için bileşenler içe aktarılır.
+import OnayPenceresi from '../../bilesenler/OnayPenceresi.jsx';
 import { HataKutusu, Kutu, birincilDugme, girdiSinifi } from '../../bilesenler/ortak.jsx';
+import { gizliBicimle, useGizli } from '../../gizli.js';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
 
 const buAy = () => {
@@ -110,8 +113,12 @@ function KartAyarlari({ kart, aralik, kaydet, bekliyor }) {
 
 // Müşterinin kartları. Kart kullanıma kapatılıp yeniden açılabilir; kapalı kartla yapılan ödeme reddedilir.
 export default function Kartlarim({ kartlar, limitAraligi, yenile }) {
+  // Gizlilik durumu ve sanal kart silme onay penceresi durumları tutulur.
+  const gizli = useGizli();
   const [bekleyen, setBekleyen] = useState(null);
   const [hata, setHata] = useState(null);
+  const [silinecekKart, setSilinecekKart] = useState(null);
+  const [silmeHata, setSilmeHata] = useState(null);
 
   const durumDegistir = async (kart) => {
     setBekleyen(kart.id);
@@ -158,17 +165,24 @@ export default function Kartlarim({ kartlar, limitAraligi, yenile }) {
   };
 
   // Kullanıcıdan onay aldıktan sonra sanal kartı kalıcı olarak siler.
-  const sanalKartSil = async (kart) => {
-    if (!window.confirm('Bu sanal kart silinecek ve bir daha kullanılamayacak. İstersen daha sonra yenisini oluşturabilirsin. Devam edilsin mi?')) {
-      return;
-    }
-    setBekleyen(kart.id);
+  // Sanal kart silme işlemi tarayıcı confirm yerine uygulama içi onay penceresiyle açılır.
+  const sanalKartSil = (kart) => {
+    setSilmeHata(null);
+    setSilinecekKart(kart);
+  };
+
+  // Onaylanan sanal kartı kalıcı olarak siler ve kart listesini yeniler.
+  const sanalKartSilOnayla = async () => {
+    if (!silinecekKart) return;
+    setBekleyen(silinecekKart.id);
+    setSilmeHata(null);
     setHata(null);
     try {
-      await apiGonder(`/api/ben/sanal-kart/${kart.id}/sil`);
+      await apiGonder(`/api/ben/sanal-kart/${silinecekKart.id}/sil`);
       await yenile();
+      setSilinecekKart(null);
     } catch (e) {
-      setHata(e.message);
+      setSilmeHata(e.message);
     } finally {
       setBekleyen(null);
     }
@@ -272,6 +286,31 @@ export default function Kartlarim({ kartlar, limitAraligi, yenile }) {
           </button>
         </div>
       )}
+      {/* Sanal kart silme onay penceresi. */}
+      <OnayPenceresi
+        acik={silinecekKart !== null}
+        baslik="Sanal kartı sil"
+        aciklama="Bu sanal kart silinecek ve bir daha kullanılamayacak. İstersen daha sonra yenisini oluşturabilirsin."
+        ayrintilar={
+          silinecekKart
+            ? [
+                { etiket: 'Kart numarası', deger: silinecekKart.numara },
+                { etiket: 'Günlük limit', deger: gizliBicimle(gizli, kurusuBicimle(silinecekKart.gunluk_limit_kurus)) },
+              ]
+            : null
+        }
+        onaylaMetni="Kartı sil"
+        tehlikeli
+        bekliyor={bekleyen !== null}
+        hata={silmeHata}
+        onayla={sanalKartSilOnayla}
+        kapat={() => {
+          if (bekleyen === null) {
+            setSilinecekKart(null);
+            setSilmeHata(null);
+          }
+        }}
+      />
     </Kutu>
   );
 }

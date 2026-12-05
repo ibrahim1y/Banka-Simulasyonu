@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+// Borç ödeme formundan kart borcu ödeme sayfasına yönlendirmek için kullanılır.
+import { useNavigate } from 'react-router';
 import { apiAl, apiGonder } from '../../api.js';
 // Kart harcama formunda sanal kart dahil kart türlerini etiketlemek için kullanılır.
 // Şüpheli işlem onay kutusunda kural etiketlerini göstermek için KURALLAR eklendi.
@@ -11,6 +13,8 @@ import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
 import { aliciTakmaAdi, takmaAdGecerliMi } from '../../takmaAd.js';
 // Kartla ödeme formunda aylık taksit önizlemesi hesaplamak için kullanılır.
 import { aylikTaksitOnizleme } from '../../ekstre.js';
+// Kart borcu ödeme sayfası adresini oluşturmak için kullanılır.
+import { kartOdemeYolu } from '../../kartOdeme.js';
 
 // Ekstre yanıtı henüz gelmemişse kullanılacak varsayılan taksit seçenekleri ve alt sınırı.
 const VARSAYILAN_TAKSIT_SECENEKLERI = [2, 3, 6, 9];
@@ -400,20 +404,23 @@ function KartlaOde({ ben, yenile, ekstre = null }) {
 }
 
 // Kredi kartı borç ödeme formu Kartlar bölümünde de doğrudan kullanılabilmesi için dışa aktarıldı.
-export function BorcOde({ ben, yenile }) {
+// Form doğrudan ödeme yapmak yerine girilen tutarla kart borcu ödeme sayfasına yönlendirir.
+export function BorcOde({ ben }) {
   const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
   const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
   const [tutar, setTutar] = useState('');
-  const { bekliyor, sonuc, hata, setHata, gonder } = useGonderim(yenile);
+  const [hata, setHata] = useState(null);
+  const navigate = useNavigate();
   const gizli = useGizli();
   if (!kredi) return <p className="text-sm text-slate-500">Kredi kartı hesabınız yok.</p>;
   const borc = 0 - kredi.bakiye_kurus; // "-0" yazılmasın diye tekli eksi yerine çıkarma
 
-  const odemeyiBaslat = async (e) => {
+  const odemeyiBaslat = (e) => {
     e.preventDefault();
     const kurus = tutariKurusaCevir(tutar);
     if (kurus === null) return setHata('Geçerli bir tutar girin.');
-    if (await gonder('/api/ben/kredi-karti-odeme', { tutar_kurus: kurus })) setTutar('');
+    setHata(null);
+    navigate(kartOdemeYolu('diger', kurus));
   };
 
   return (
@@ -424,8 +431,8 @@ export function BorcOde({ ben, yenile }) {
       </p>
       <TutarAlani deger={tutar} setDeger={setTutar} />
       <div className="flex flex-wrap gap-2">
-        <button type="submit" disabled={bekliyor || borc <= 0} className={birincilDugme}>
-          {bekliyor ? 'Ödeniyor…' : 'Borcu öde'}
+        <button type="submit" disabled={borc <= 0} className={birincilDugme}>
+          Borcu öde
         </button>
         <button
           type="button"
@@ -438,7 +445,6 @@ export function BorcOde({ ben, yenile }) {
       </div>
       {borc <= 0 && <p className="text-sm text-slate-500">Ödenecek borcunuz yok.</p>}
       {hata && <HataKutusu mesaj={hata} />}
-      <SonucKutusu sonuc={sonuc} />
     </form>
   );
 }

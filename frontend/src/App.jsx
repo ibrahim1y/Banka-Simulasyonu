@@ -7,6 +7,8 @@ import Hesabim from './sayfalar/Hesabim.jsx';
 import OzetBolumu from './sayfalar/hesabim/OzetBolumu.jsx';
 import HesaplarBolumu from './sayfalar/hesabim/HesaplarBolumu.jsx';
 import KartlarBolumu from './sayfalar/hesabim/KartlarBolumu.jsx';
+// Kart borcu ödeme sayfası iç içe rota için içe aktarılır.
+import KartBorcuOdeme from './sayfalar/hesabim/KartBorcuOdeme.jsx';
 import OdemelerBolumu from './sayfalar/hesabim/OdemelerBolumu.jsx';
 import BirikimBolumu from './sayfalar/hesabim/BirikimBolumu.jsx';
 // Kredi notu ve ihtiyaç kredisi bölümü içe aktarılır.
@@ -31,7 +33,8 @@ const BAGLANTILAR = [
 
 // Üst menüdeki Hesabım bağlantısının etkin görüneceği alt adresler.
 // Krediler alt adresi Hesabım kapsamına eklendi.
-const HESABIM_ALT_ADRESLERI = ['/', '/hesaplar', '/kartlar', '/odemeler', '/birikim', '/krediler', '/doviz', '/guvenlik'];
+// Kart borcu ödeme adresi üst menüdeki Hesabım kapsamına eklendi.
+const HESABIM_ALT_ADRESLERI = ['/', '/hesaplar', '/kartlar', '/kartlar/borc-ode', '/odemeler', '/birikim', '/krediler', '/doviz', '/guvenlik'];
 
 const baglantiSinifi = ({ isActive }) =>
   `rounded-full px-3 py-2.5 text-sm transition-colors sm:px-5 ${
@@ -116,6 +119,8 @@ export default function App() {
           <Route index element={<OzetBolumu />} />
           <Route path="hesaplar" element={<HesaplarBolumu />} />
           <Route path="kartlar" element={<KartlarBolumu />} />
+          {/* Kredi kartı borcu ödeme sayfası rotası. */}
+          <Route path="kartlar/borc-ode" element={<KartBorcuOdeme />} />
           <Route path="odemeler" element={<OdemelerBolumu />} />
           <Route path="birikim" element={<BirikimBolumu />} />
           {/* Kredi notu ve ihtiyaç kredisi rotası. */}

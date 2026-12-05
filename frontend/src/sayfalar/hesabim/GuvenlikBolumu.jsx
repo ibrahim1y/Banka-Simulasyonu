@@ -1,4 +1,3 @@
-// Güvenlik bölümü: son girişler, onay bekleyen işlemler, bildirimler ve güvenlik eğitimi.
 import { useCallback, useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import { apiAl, apiGonder } from '../../api.js';
@@ -6,7 +5,6 @@ import { zamanBicimle } from '../../bicim.js';
 import { HataKutusu, ikincilDugme, Kutu, Yukleniyor } from '../../bilesenler/ortak.jsx';
 import BekleyenIslemler from './BekleyenIslemler.jsx';
 import BolumBasligi from './BolumBasligi.jsx';
-import GuvenlikEgitimi from './GuvenlikEgitimi.jsx';
 import SonGirisler from './SonGirisler.jsx';
 
 // Güvenlik sayfası içinde müşterinin tüm bildirimlerini gösteren kart.
@@ -79,7 +77,7 @@ export default function GuvenlikBolumu() {
     <div className="space-y-6">
       <BolumBasligi
         baslik="Güvenlik"
-        aciklama="Son giriş geçmişinizi inceleyin, bildirimlerinizi takip edin ve dolandırıcılık senaryolarıyla pratik yapın."
+        aciklama="Son giriş geçmişinizi inceleyin, onay bekleyen işlemleri ve bildirimlerinizi takip edin."
         okunmamis={ben.okunmamis_bildirim}
         yenile={yenile}
       />
@@ -90,8 +88,6 @@ export default function GuvenlikBolumu() {
         <SonGirisler oturumSayaci={oturumSayaci} />
         <BildirimListesiKarti okunmamis={ben.okunmamis_bildirim} yenile={yenile} />
       </div>
-
-      <GuvenlikEgitimi />
 
       <div className="pt-2">
         <button type="button" onClick={cik} className="text-xs text-slate-500 underline dark:text-slate-400">

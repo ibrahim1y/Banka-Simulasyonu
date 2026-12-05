@@ -3,7 +3,10 @@ import { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import { apiAl, apiGonder } from '../../api.js';
 import { tarihBicimle, zamanBicimle } from '../../bicim.js';
+// Kredi başvuru onayı için uygulama içi onay penceresi ve ayrıntı yardımcısı içe aktarılır.
+import OnayPenceresi from '../../bilesenler/OnayPenceresi.jsx';
 import { birincilDugme, girdiSinifi, HataKutusu, ikincilDugme, Kutu } from '../../bilesenler/ortak.jsx';
+import { krediBasvuruAyrintilari } from '../../onay.js';
 import { gizliBicimle, useGizli } from '../../gizli.js';
 import {
   BASVURU_KARAR_RENKLERI,
@@ -125,6 +128,9 @@ function KrediBasvuruFormu({ secenekler, yenile }) {
   const [onYukleniyor, setOnYukleniyor] = useState(false);
   const [planAcik, setPlanAcik] = useState(false);
   const [basvuruyor, setBasvuruyor] = useState(false);
+  // Başvuru onay penceresinin bekleyen verisi ve hata mesajı tutulur.
+  const [onayBasvuru, setOnayBasvuru] = useState(null);
+  const [onayHata, setOnayHata] = useState(null);
   const [basvuruHata, setBasvuruHata] = useState(null);
   const [basvuruSonucu, setBasvuruSonucu] = useState(null);
   // Başvurudan sonra not ve açık krediler değiştiği için ön değerlendirme yeniden istenir.
@@ -168,26 +174,43 @@ function KrediBasvuruFormu({ secenekler, yenile }) {
 
   // Kullanıcıdan onay alıp ihtiyaç kredisi başvurusunu sunucuya gönderir.
   // Karşı teklif, teklifin verildiği vadeyle kabul edilir; formda sonradan seçilen vade kullanılmaz.
-  const basvur = async (istenenTutarKurus, teklifKabulu = false, istenenVade = vadeAy) => {
+  // Tarayıcı confirm yerine tutar, vade ve ön değerlendirme özetini gösteren onay penceresini açar.
+  const basvur = (istenenTutarKurus, teklifKabulu = false, istenenVade = vadeAy) => {
     if (!istenenTutarKurus || !istenenVade) return;
-    const onayMetni = teklifKabulu
-      ? `${gizliBicimle(gizli, kurusuBicimle(istenenTutarKurus))} tutarında ${istenenVade} ay vadeli karşı teklifi kabul edip başvurmak istediğinize emin misiniz?`
-      : `${gizliBicimle(gizli, kurusuBicimle(istenenTutarKurus))} tutarında ${istenenVade} ay vadeli ihtiyaç kredisi başvurusu gönderilsin mi?`;
-    if (!window.confirm(onayMetni)) return;
+    const ozetKaynak = teklifKabulu
+      ? basvuruSonucu?.taksit_kurus > 0
+        ? basvuruSonucu
+        : guncelOnSonuc?.karar === 'KARSI_TEKLIF' &&
+            guncelOnSonuc.teklif_tutar_kurus === istenenTutarKurus &&
+            guncelOnSonuc._istekVade === istenenVade
+          ? guncelOnSonuc
+          : null
+      : // Karşı teklifte ön değerlendirmenin taksiti istenen tutara değil teklife aittir; gösterilmez.
+        guncelOnSonuc?.karar === 'ONAY'
+        ? guncelOnSonuc
+        : null;
+    setOnayHata(null);
+    setOnayBasvuru({ tutarKurus: istenenTutarKurus, vadeAy: istenenVade, teklifKabulu, onSonuc: ozetKaynak });
+  };
 
+  // Onay penceresinden onaylanan ihtiyaç kredisi başvurusunu sunucuya gönderir.
+  const basvurOnayla = async () => {
+    if (!onayBasvuru) return;
     setBasvuruyor(true);
+    setOnayHata(null);
     setBasvuruHata(null);
     setBasvuruSonucu(null);
     try {
       const yanit = await apiGonder('/api/ben/kredi/basvuru', {
-        tutar_kurus: istenenTutarKurus,
-        vade_ay: istenenVade,
+        tutar_kurus: onayBasvuru.tutarKurus,
+        vade_ay: onayBasvuru.vadeAy,
       });
       setBasvuruSonucu(yanit);
       setOnYenile((n) => n + 1);
       await yenile();
+      setOnayBasvuru(null);
     } catch (e) {
-      setBasvuruHata(e.message);
+      setOnayHata(e.message);
     } finally {
       setBasvuruyor(false);
     }
@@ -413,6 +436,38 @@ function KrediBasvuruFormu({ secenekler, yenile }) {
           </button>
         </div>
       </form>
+      {/* İhtiyaç kredisi başvurusu ve karşı teklif kabulü onay penceresi. */}
+      <OnayPenceresi
+        acik={onayBasvuru !== null}
+        baslik={onayBasvuru?.teklifKabulu ? 'Karşı teklifi onayla' : 'Kredi başvurusunu onayla'}
+        aciklama={
+          onayBasvuru
+            ? onayBasvuru.teklifKabulu
+              ? 'Önerilen karşı teklif koşullarıyla ihtiyaç kredisi başvurunuz gönderilecek.'
+              : 'Aşağıdaki bilgilerle ihtiyaç kredisi başvurunuz gönderilecek.'
+            : ''
+        }
+        ayrintilar={
+          onayBasvuru
+            ? krediBasvuruAyrintilari({
+                tutarKurus: onayBasvuru.tutarKurus,
+                vadeAy: onayBasvuru.vadeAy,
+                onSonuc: onayBasvuru.onSonuc,
+                gizli,
+              })
+            : null
+        }
+        onaylaMetni="Onayla"
+        bekliyor={basvuruyor}
+        hata={onayHata ? tutarlariGizle(gizli, onayHata) : null}
+        onayla={basvurOnayla}
+        kapat={() => {
+          if (!basvuruyor) {
+            setOnayBasvuru(null);
+            setOnayHata(null);
+          }
+        }}
+      />
     </Kutu>
   );
 }
@@ -432,13 +487,9 @@ function AcikKrediKarti({ kredi, yenile }) {
   const erken = kredi.erken_kapama;
 
   // Erken kapama dökümünü onaylatıp krediyi kapatma isteği gönderir.
+  // Erken kapama dökümü ve onay düğmesi sayfa içinde olduğundan ikinci tarayıcı onayı kaldırıldı.
   const erkenKapat = async () => {
     if (!erken) return;
-    const onayMetni =
-      `Bu krediyi erken kapatmak için vadesiz hesabınızdan toplam ${gizliBicimle(gizli, kurusuBicimle(erken.toplam_kurus))} ` +
-      `(anapara ${gizliBicimle(gizli, kurusuBicimle(erken.anapara_kurus))}, faiz ${gizliBicimle(gizli, kurusuBicimle(erken.faiz_kurus))}, ` +
-      `vergi ${gizliBicimle(gizli, kurusuBicimle(erken.vergi_kurus))}) tahsil edilecek. Devam edilsin mi?`;
-    if (!window.confirm(onayMetni)) return;
     setKapatiliyor(true);
     setHata(null);
     setMesaj(null);

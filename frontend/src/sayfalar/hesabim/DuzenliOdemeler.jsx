@@ -1,6 +1,8 @@
 // Düzenli havale ve otomatik fatura ödeme talimatları kartı.
 import { useEffect, useState } from 'react';
 import { apiAl, apiGonder } from '../../api.js';
+// Talimat silme onayı için uygulama içi onay penceresi içe aktarılır.
+import OnayPenceresi from '../../bilesenler/OnayPenceresi.jsx';
 import { birincilDugme, girdiSinifi, HataKutusu, Kutu } from '../../bilesenler/ortak.jsx';
 import { gizliBicimle, useGizli } from '../../gizli.js';
 import { hesapNoTemizle, odemeGunuGecerliMi } from '../../odemeler.js';
@@ -21,6 +23,9 @@ export default function DuzenliOdemeler({ ben, talimatlar, yenile }) {
   const [kurumId, setKurumId] = useState('');
   const [formBekliyor, setFormBekliyor] = useState(false);
   const [silinenId, setSilinenId] = useState(null);
+  // Silinmek üzere seçilen talimat ve pencere içi hata durumu tutulur.
+  const [silinecekTalimat, setSilinecekTalimat] = useState(null);
+  const [silmeHata, setSilmeHata] = useState(null);
   const [hata, setHata] = useState(null);
   const [bilgi, setBilgi] = useState(null);
 
@@ -97,19 +102,25 @@ export default function DuzenliOdemeler({ ben, talimatlar, yenile }) {
     }
   };
 
-  const talimatSil = async (talimat) => {
-    const onay = window.confirm(
-      `Her ayın ${talimat.gun}. günü çalışan "${talimat.alici}" talimatını silmek istediğinize emin misiniz?`,
-    );
-    if (!onay) return;
-    setSilinenId(talimat.id);
+  // Talimat silme işlemi tarayıcı confirm yerine uygulama içi onay penceresiyle başlatılır.
+  const talimatSil = (talimat) => {
+    setSilmeHata(null);
+    setSilinecekTalimat(talimat);
+  };
+
+  // Onay penceresinden onaylanan talimatı sunucudan siler.
+  const talimatSilOnayla = async () => {
+    if (!silinecekTalimat) return;
+    setSilinenId(silinecekTalimat.id);
+    setSilmeHata(null);
     setHata(null);
     setBilgi(null);
     try {
-      await apiGonder(`/api/ben/talimatlar/${talimat.id}/sil`);
+      await apiGonder(`/api/ben/talimatlar/${silinecekTalimat.id}/sil`);
       await yenile();
+      setSilinecekTalimat(null);
     } catch (err) {
-      setHata(err.message);
+      setSilmeHata(err.message);
     } finally {
       setSilinenId(null);
     }
@@ -294,6 +305,42 @@ export default function DuzenliOdemeler({ ben, talimatlar, yenile }) {
           </button>
         </form>
       </div>
+      {/* Düzenli ödeme talimatı silme onay penceresi. */}
+      <OnayPenceresi
+        acik={silinecekTalimat !== null}
+        baslik="Talimatı sil"
+        aciklama={
+          silinecekTalimat
+            ? `Her ayın ${silinecekTalimat.gun}. günü çalışan "${silinecekTalimat.alici}" talimatını silmek istediğinize emin misiniz?`
+            : ''
+        }
+        ayrintilar={
+          silinecekTalimat
+            ? [
+                { etiket: 'Alıcı', deger: silinecekTalimat.alici },
+                { etiket: 'Ödeme günü', deger: `Her ayın ${silinecekTalimat.gun}. günü` },
+                {
+                  etiket: 'Tutar',
+                  deger:
+                    silinecekTalimat.tur === 'FATURA'
+                      ? 'Fatura tutarı kadar'
+                      : gizliBicimle(gizli, kurusuBicimle(silinecekTalimat.tutar_kurus)),
+                },
+              ]
+            : null
+        }
+        onaylaMetni="Talimatı sil"
+        tehlikeli
+        bekliyor={silinenId !== null}
+        hata={silmeHata}
+        onayla={talimatSilOnayla}
+        kapat={() => {
+          if (silinenId === null) {
+            setSilinecekTalimat(null);
+            setSilmeHata(null);
+          }
+        }}
+      />
     </Kutu>
   );
 }

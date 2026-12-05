@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import { apiGonder } from '../../api.js';
 import { kullanilabilir, tarihBicimle } from '../../bicim.js';
+// Vadeli hesap bozma onayı için uygulama içi onay penceresi içe aktarılır.
+import OnayPenceresi from '../../bilesenler/OnayPenceresi.jsx';
 import { birincilDugme, girdiSinifi, HataKutusu, Kutu, SonucKutusu } from '../../bilesenler/ortak.jsx';
 import { oranYuzdeBicimle, vadeliFaiz } from '../../faiz.js';
 import { gizliBicimle, useGizli } from '../../gizli.js';
@@ -40,6 +42,9 @@ export default function VadeliMevduat({ vadeli, vadesiz, yenile }) {
   const [formHata, setFormHata] = useState(null);
   const [formSonuc, setFormSonuc] = useState(null);
   const [bozulanId, setBozulanId] = useState(null);
+  // Bozulacak vadeli hesap ve pencere içi hata durumu tutulur.
+  const [bozulacak, setBozulacak] = useState(null);
+  const [bozmaHata, setBozmaHata] = useState(null);
   const [listeHata, setListeHata] = useState(null);
   const [bozmaSonucu, setBozmaSonucu] = useState(null);
 
@@ -86,20 +91,26 @@ export default function VadeliMevduat({ vadeli, vadesiz, yenile }) {
     }
   };
 
-  const hesabiBoz = async (hesap, beklenenBrutKurus) => {
-    const onay = window.confirm(
-      `${hesap.numara} numaralı vadeli hesabı vadesinden önce bozmak istediğinize emin misiniz? Bu işlemde ${kurusuBicimle(beklenenBrutKurus)} brüt faiz getirisi kaybedilir ve yalnızca anaparanız vadesiz hesaba aktarılır.`,
-    );
-    if (!onay) return;
-    setBozulanId(hesap.hesap_id);
+  // Vadeli bozma işlemi tarayıcı confirm yerine uygulama içi onay penceresiyle başlatılır.
+  const hesabiBoz = (hesap, beklenenBrutKurus) => {
+    setBozmaHata(null);
+    setBozulacak({ hesap, beklenenBrutKurus });
+  };
+
+  // Onaylanan vadeli hesabı vadesinden önce bozar ve sonucu günceller.
+  const hesabiBozOnayla = async () => {
+    if (!bozulacak) return;
+    setBozulanId(bozulacak.hesap.hesap_id);
+    setBozmaHata(null);
     setListeHata(null);
     setBozmaSonucu(null);
     try {
-      const yanit = await apiGonder(`/api/ben/vadeli/${hesap.hesap_id}/boz`);
+      const yanit = await apiGonder(`/api/ben/vadeli/${bozulacak.hesap.hesap_id}/boz`);
       setBozmaSonucu(yanit);
       await yenile();
+      setBozulacak(null);
     } catch (err) {
-      setListeHata(err.message);
+      setBozmaHata(err.message);
     } finally {
       setBozulanId(null);
     }
@@ -321,6 +332,39 @@ export default function VadeliMevduat({ vadeli, vadesiz, yenile }) {
           )}
         </div>
       </div>
+      {/* Vadeli mevduat erken bozma onay penceresi. */}
+      <OnayPenceresi
+        acik={bozulacak !== null}
+        baslik="Vadeli hesabı boz"
+        aciklama={
+          bozulacak
+            ? `${bozulacak.hesap.numara} numaralı vadeli hesabı vadesinden önce bozmak istediğinize emin misiniz? Bu işlemde beklenen brüt faiz getirisi kaybedilir ve yalnızca anaparanız vadesiz hesaba aktarılır.`
+            : ''
+        }
+        ayrintilar={
+          bozulacak
+            ? [
+                { etiket: 'Hesap numarası', deger: bozulacak.hesap.numara },
+                { etiket: 'Anapara', deger: gizliBicimle(gizli, kurusuBicimle(bozulacak.hesap.anapara_kurus)) },
+                {
+                  etiket: 'Kaybedilecek brüt faiz',
+                  deger: gizliBicimle(gizli, kurusuBicimle(bozulacak.beklenenBrutKurus)),
+                },
+              ]
+            : null
+        }
+        onaylaMetni="Hesabı boz"
+        tehlikeli
+        bekliyor={bozulanId !== null}
+        hata={bozmaHata}
+        onayla={hesabiBozOnayla}
+        kapat={() => {
+          if (bozulanId === null) {
+            setBozulacak(null);
+            setBozmaHata(null);
+          }
+        }}
+      />
     </Kutu>
   );
 }

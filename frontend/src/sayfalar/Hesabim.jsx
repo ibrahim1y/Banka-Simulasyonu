@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { ApiHatasi, anahtariOku, anahtariYaz, apiAl, apiGonder } from '../api.js';
 import { yenileriBasaEkle } from '../bicim.js';
+// Sanal müşteriyi unutma işlemi için uygulama içi onay penceresi içe aktarılır.
+import OnayPenceresi from '../bilesenler/OnayPenceresi.jsx';
 import { HataKutusu, Yukleniyor } from '../bilesenler/ortak.jsx';
 import HosGeldin from './hesabim/HosGeldin.jsx';
 // Vadesiz hesap takma adı yönetim kartı Hesabım sayfasına eklenir.
@@ -12,7 +14,6 @@ import HosGeldin from './hesabim/HosGeldin.jsx';
 // Kredi hesaplayıcı kartı Hesabım sayfasına eklenir.
 // Aylık kategori bütçesi kartı Hesabım sayfasına eklenir.
 // Şüpheli işlemlerde onay bekleyen havaleler kartı Hesabım sayfasına eklenir.
-// Dolandırıcılık senaryoları güvenlik eğitimi kartı Hesabım sayfasına eklenir.
 
 const SAYFA = 30;
 // Simülasyondaki diğer müşteriler zaman zaman para gönderdiği için sayfa arada bir yenilenir.
@@ -117,6 +118,8 @@ export default function Hesabim() {
   const [hata, setHata] = useState(null);
   const [not, setNot] = useState(null);
   const [olusturuluyor, setOlusturuluyor] = useState(false);
+  // Sanal müşteriyi unutma onay penceresinin açıklık durumu tutulur.
+  const [unutOnayAcik, setUnutOnayAcik] = useState(false);
   // Giriş kaydının oturum başına bir kez yazılması ve Son girişler kartının yenilenmesi için durumlar.
   const [oturumSayaci, setOturumSayaci] = useState(0);
   const oturumKaydedilenRef = useRef(null);
@@ -233,8 +236,14 @@ export default function Hesabim() {
     }
   };
 
+  // Sanal müşteriyi unutma işlemi tarayıcı confirm yerine uygulama içi onay penceresini açar.
   const cik = () => {
-    if (!window.confirm('Bu tarayıcı sanal müşterini unutacak. Anahtarı kaydetmediysen bu müşteriye bir daha ulaşamazsın. Devam edilsin mi?')) return;
+    setUnutOnayAcik(true);
+  };
+
+  // Onaylanan sanal müşteri unutma işlemini gerçekleştirir ve yerel oturum durumunu temizler.
+  const musteriyiUnut = () => {
+    setUnutOnayAcik(false);
     anahtariYaz(null);
     setAnahtar(null);
     setBen(null);
@@ -324,13 +333,22 @@ export default function Hesabim() {
           {/* Düzenli havale ve otomatik fatura talimatları kartı. */}
           {/* KKDF ve BSMV dahil tüketici kredisi hesaplayıcı kartı. */}
           {/* Aylık kart harcaması kategori bütçeleri ve ilerleme çubukları kartı. */}
-          {/* Kurgusal dolandırıcılık senaryoları ve temel güvenlik kuralları kartı. */}
           {/* Kumbara birikim, para üstü ve hedef kartı. */}
           {/* Müşterinin takma adını tanımlama, değiştirme ve kaldırma kartı. */}
           {/* Yatırım hesabının kendi sayfası var. */}
           <Outlet context={baglam} />
         </div>
       </div>
+      {/* Sanal müşteriyi unutma onay penceresi. */}
+      <OnayPenceresi
+        acik={unutOnayAcik}
+        baslik="Sanal müşteriyi unut"
+        aciklama="Bu tarayıcı sanal müşterini unutacak. Anahtarı kaydetmediysen bu müşteriye bir daha ulaşamazsın."
+        onaylaMetni="Müşteriyi unut"
+        tehlikeli
+        onayla={musteriyiUnut}
+        kapat={() => setUnutOnayAcik(false)}
+      />
     </div>
   );
 }

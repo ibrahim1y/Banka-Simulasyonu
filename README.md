@@ -32,7 +32,6 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 - Bakiye gizleme: tek dokunuşla bakiye, borç ve harcama tutarlarının yerine nokta gösterilir.
 - Hesap hareketleri ve bildirimler. Sonuç kutusu, işlemin hangi kurala takıldığını anlatır.
 - Şüpheli işlemde onay adımı: uyarı kuralına takılan havaleler hemen gerçekleşmez; 15 dakika içinde onaylanabilir veya iptal edilebilir.
-- Güvenlik eğitimi: kurgusal dolandırıcılık senaryoları, anlık geri bildirim, puan takibi ve temel güvenlik kuralları.
 - Bölümlere ayrılmış Hesabım deneyimi: Özet, Hesaplar, Kartlar, Ödemeler, Birikim, Krediler, Döviz ve Altın, Güvenlik bölümleri arasında kesintisiz gezinme.
 - Döviz ve altın: Amerikan Doları, Euro ve Gram Altın güncel alış-satış kurları, son 30 günün kur grafikleri, anlık TL önizlemeli alım-satım ve varlık takibi.
 - Giriş geçmişi: son oturumların tarih-saat ve cihaz bilgisiyle Güvenlik bölümünde listelenmesi.

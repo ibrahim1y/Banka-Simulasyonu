@@ -13,8 +13,9 @@ from api_panel import okuma_db, simulasyon
 from isimler import HAVALE_ACIKLAMALARI
 from islem_motoru import GecersizIstek, IslemSonucu
 from simulasyon import SimulasyonHazirDegil
-from ziyaretci import (KART_LIMIT_ALT_SINIRI_KURUS, KART_LIMIT_UST_SINIRLARI, ONAY_SURESI_SN, VADELI_EN_AZ_KURUS,
-                       VADELI_SECENEKLERI, BekleyenSonuc, ZiyaretciServisi, anahtar_ozeti, vadeli_stopaji)
+from ziyaretci import (KART_LIMIT_ALT_SINIRI_KURUS, ONAY_SURESI_SN, VADELI_EN_AZ_KURUS,
+                       VADELI_SECENEKLERI, BekleyenSonuc, ZiyaretciServisi, anahtar_ozeti, vadeli_stopaji,
+                       kart_limit_ust_sinirlari)
 
 router = APIRouter(prefix="/api")
 
@@ -170,12 +171,17 @@ def _sonuc(sonuc: IslemSonucu) -> dict:
     return yanit
 
 
+# Gövde verilmezse boş müşteri açılır; hazir_gecmis ile geçmişi hazır bir müşteri devralınır.
+class ZiyaretciIstegi(BaseModel):
+    hazir_gecmis: bool = False
+
+
 @router.post("/ziyaretci", status_code=201)
-def post_ziyaretci(request: Request, s: ZiyaretciServisi = Depends(servis)):
+def post_ziyaretci(request: Request, istek: ZiyaretciIstegi | None = None, s: ZiyaretciServisi = Depends(servis)):
     adres = koruma.istemci_adresi(request.headers, request.client.host if request.client else "")
     if not musteri_acma_siniri.izin_ver(adres):
         raise HTTPException(429, "Bu adresten kısa sürede çok fazla müşteri açıldı, daha sonra tekrar deneyin")
-    anahtar, musteri_id = _calistir(s.musteri_ac)
+    anahtar, musteri_id = _calistir(s.musteri_ac, bool(istek and istek.hazir_gecmis))
     return {"anahtar": anahtar, "musteri_id": musteri_id}
 
 
@@ -186,7 +192,8 @@ def get_ben(db=Depends(okuma_db), m: int = Depends(musteri)):
         "SELECT COUNT(*) FROM bildirimler WHERE musteri_id = ? AND okundu = 0", (m,)).fetchone()[0]
     detay["havale_aciklamalari"] = list(HAVALE_ACIKLAMALARI)
     # Arayüz kart limiti alanını bu aralıkla sınırlar.
-    detay["kart_limit_araligi"] = {"en_az_kurus": KART_LIMIT_ALT_SINIRI_KURUS, "en_cok_kurus": KART_LIMIT_UST_SINIRLARI}
+    # Üst sınırlar müşterinin kart limitine göre verilir.
+    detay["kart_limit_araligi"] = {"en_az_kurus": KART_LIMIT_ALT_SINIRI_KURUS, "en_cok_kurus": kart_limit_ust_sinirlari(db, m)}
     # Kumbara henüz açılmadıysa None döner.
     detay["kumbara"] = sorgular.kumbara(db, m)
     # Bütçeler, bu ayki harcamayla birlikte.

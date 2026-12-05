@@ -31,6 +31,25 @@ BANKA_KARTI_LIMITI_KURUS = 20_000_00
 TANIDIK_SAYISI = 6
 # Herkese açık sitede sınırsız müşteri açılıp simülasyonun şişirilmesini önler.
 EN_FAZLA_ZIYARETCI = 5_000
+# Ziyaretçiye en fazla bu kadar hazır geçmişli müşteri devredilir; geri kalanlar bankanın kendi müşterisi
+# olarak kalır. Devredilecek müşteri düzenli geliri ve kredi kartı olan profillerden seçilir.
+EN_FAZLA_DEVRALINAN = 300
+DEVRALINABILIR_PROFILLER = ("BEYAZ_YAKA", "MAVI_YAKA", "ESNAF", "EMEKLI")
+# Simülasyonda açılan banka kartlarının günlük limiti bu tutara kadar çıkabilir; devralınan müşteri
+# banka kartının limitini bu sınıra kadar ayarlayabilir.
+DEVRALINAN_BANKA_KARTI_UST_SINIRI_KURUS = 50_000_00
+
+
+def kart_limit_ust_sinirlari(db, musteri_id: int) -> dict:
+    """Müşterinin kart türlerine göre ayarlayabileceği en yüksek günlük limit. Kredi ve sanal kartta sınır
+    kredi kartı limitidir; devralınan müşterinin banka kartında simülasyondaki en yüksek banka kartı limitidir."""
+    sinirlar = dict(KART_LIMIT_UST_SINIRLARI)
+    kredi = db.execute("SELECT alt_sinir_kurus FROM hesaplar WHERE musteri_id = ? AND tur = 'KREDI_KARTI'", (musteri_id,)).fetchone()
+    if kredi is not None and kredi[0] is not None:
+        sinirlar["KREDI"] = sinirlar["SANAL"] = -kredi[0]
+    if db.execute("SELECT 1 FROM devralinan_musteriler WHERE musteri_id = ?", (musteri_id,)).fetchone() is not None:
+        sinirlar["BANKA"] = DEVRALINAN_BANKA_KARTI_UST_SINIRI_KURUS
+    return sinirlar
 # Yatırım platformundaki parayı temsil eden sistem hesabı. İlk aktarımda açılır; baştan açılsaydı daha önce açılmış
 # ziyaretçi hesaplarının kimlikleri kayar ve olay günlüğündeki işlemler yanlış hesapları gösterirdi.
 YATIRIM_HESABI = "Yatırım Platformu"
@@ -109,6 +128,8 @@ class ZiyaretciServisi:
     def __init__(self, sim: Simulasyon):
         self.sim = sim
         sim.ziyaretci_olayi_tanimla("MUSTERI_AC", self._musteri_ac)
+        # Geçmişi hazır bir sanal müşteriyi ziyaretçiye devretme.
+        sim.ziyaretci_olayi_tanimla("MUSTERI_DEVRAL", self._musteri_devral)
         sim.ziyaretci_olayi_tanimla("HAVALE", self._havale)
         sim.ziyaretci_olayi_tanimla("KART_HARCAMA", self._kart_harcamasi)
         sim.ziyaretci_olayi_tanimla("KREDI_KARTI_ODEME", self._kredi_karti_odemesi)
@@ -159,10 +180,12 @@ class ZiyaretciServisi:
 
     # ---------- dışarıya açık işlemler ----------
 
-    def musteri_ac(self) -> tuple[str, int]:
+    # hazir_gecmis verilirse boş müşteri açılmaz, geçmişi simülasyonda oluşmuş bir müşteri devredilir.
+    def musteri_ac(self, hazir_gecmis: bool = False) -> tuple[str, int]:
         """Yeni bir sanal müşteri açar. Anahtar yalnızca burada, bir kez döner."""
         anahtar = secrets.token_urlsafe(32)
-        musteri_id = self.sim.ziyaretci_olayi("MUSTERI_AC", {"ozet": anahtar_ozeti(anahtar), "tohum": secrets.token_hex(8)})
+        tur = "MUSTERI_DEVRAL" if hazir_gecmis else "MUSTERI_AC"
+        musteri_id = self.sim.ziyaretci_olayi(tur, {"ozet": anahtar_ozeti(anahtar), "tohum": secrets.token_hex(8)})
         return anahtar, musteri_id
 
     # Alıcı "@takmaad" biçimindeyse olay kaydedilmeden önce kilit altında hesap numarasına çözülür.
@@ -343,6 +366,48 @@ class ZiyaretciServisi:
             db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
                        (musteri_id, zaman, "Banka Simülasyonu'na hoş geldiniz! Vadesiz hesabınıza 25.000,00 TL açılış "
                                            "bakiyesi tanımlandı. Bu hesap ve kartlar kurgusaldır."))
+        return musteri_id
+
+    # Düzenli geliri ve kredi kartı olan, henüz kimseye devredilmemiş bir sanal müşteri tohumla seçilip
+    # ziyaretçiye verilir. Geçmişi olduğu gibi kalır; simülasyon onu yaşatmayı sürdürür.
+    def _musteri_devral(self, zaman: int, veri: dict) -> int:
+        db = self.db
+        sayi = db.execute("SELECT COUNT(*) FROM musteriler WHERE ziyaretci_anahtar_ozeti IS NOT NULL").fetchone()[0]
+        if sayi >= EN_FAZLA_ZIYARETCI:
+            raise GecersizIstek("Yeni müşteri kabul edilemiyor, ziyaretçi sınırına ulaşıldı")
+        if db.execute("SELECT COUNT(*) FROM devralinan_musteriler").fetchone()[0] >= EN_FAZLA_DEVRALINAN:
+            raise GecersizIstek("Hazır geçmişli müşteri kalmadı; boş bir müşteri açabilirsiniz")
+        # Seçilen müşteri olay verisine yazılır; günlük yeniden oynatılırken aday kuralları değişmiş olsa da aynı müşteri alınır.
+        musteri_id = veri.get("musteri_id")
+        if musteri_id is None:
+            yerel = istanbul_saati(zaman)
+            ay = f"{yerel.year:04d}-{yerel.month:02d}"
+            yer = ", ".join("?" * len(DEVRALINABILIR_PROFILLER))
+            gecerli_kart = ("SELECT 1 FROM kartlar k WHERE k.musteri_id = m.id AND k.tur = ? AND k.durum = 'AKTIF'"
+                            " AND k.son_kullanma >= ?")
+            adaylar = [s[0] for s in db.execute(
+                "SELECT m.id FROM musteriler m WHERE m.ziyaretci_anahtar_ozeti IS NULL AND m.olusturma < ?"
+                f" AND m.profil IN ({yer})"
+                " AND EXISTS (SELECT 1 FROM hesaplar h WHERE h.musteri_id = m.id AND h.tur = 'VADESIZ')"
+                " AND EXISTS (SELECT 1 FROM hesaplar h WHERE h.musteri_id = m.id AND h.tur = 'KREDI_KARTI')"
+                f" AND EXISTS ({gecerli_kart}) AND EXISTS ({gecerli_kart})"
+                " ORDER BY m.id", (zaman, *DEVRALINABILIR_PROFILLER, "BANKA", ay, "KREDI", ay))]
+            if not adaylar:
+                raise GecersizIstek("Hazır geçmişli müşteri kalmadı; boş bir müşteri açabilirsiniz")
+            musteri_id = _rng("devral", veri["tohum"]).choice(adaylar)
+            veri["musteri_id"] = musteri_id
+        with db:
+            # Müşteri bu arada başkasına verilmişse devir yapılmaz.
+            if db.execute("UPDATE musteriler SET ziyaretci_anahtar_ozeti = ? WHERE id = ? AND ziyaretci_anahtar_ozeti IS NULL",
+                          (veri["ozet"], musteri_id)).rowcount != 1:
+                raise GecersizIstek("Seçilen müşteri devredilemedi, tekrar deneyin")
+            db.execute("INSERT INTO devralinan_musteriler (musteri_id, zaman) VALUES (?, ?)", (musteri_id, zaman))
+            # Geçmişte birikmiş bildirimler okunmuş sayılır; ziyaretçi yalnız hoş geldin mesajını ve yenileri görür.
+            db.execute("UPDATE bildirimler SET okundu = 1 WHERE musteri_id = ?", (musteri_id,))
+            db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                       (musteri_id, zaman, "Banka Simülasyonu'na hoş geldiniz! Bu müşterinin geçmişindeki maaşlar, harcamalar "
+                                           "ve ekstreler simülasyonda oluştu; günlük hayatı simülasyonda sürmeye devam eder. "
+                                           "Hesaplar, kartlar ve kişiler kurgusaldır."))
         return musteri_id
 
     def _havale(self, zaman: int, veri: dict) -> IslemSonucu:
@@ -676,7 +741,8 @@ class ZiyaretciServisi:
         if kart is None:
             raise GecersizIstek("Kart bulunamadı")
         limit, izin = veri.get("gunluk_limit_kurus"), veri.get("internet_izni")
-        ust = KART_LIMIT_UST_SINIRLARI[kart["tur"]]
+        # Üst sınır müşterinin kart limitine göre belirlenir.
+        ust = kart_limit_ust_sinirlari(self.db, veri["musteri_id"])[kart["tur"]]
         if limit is not None and not KART_LIMIT_ALT_SINIRI_KURUS <= limit <= ust:
             raise GecersizIstek(f"Günlük limit {kurus_bicimle(KART_LIMIT_ALT_SINIRI_KURUS)} ile {kurus_bicimle(ust)} arasında olmalı")
         onceki = self.db.execute("SELECT internet_izni FROM kart_ayarlari WHERE kart_id = ?", (veri["kart_id"],)).fetchone()

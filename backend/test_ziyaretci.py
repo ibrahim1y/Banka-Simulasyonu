@@ -958,6 +958,72 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.assertEqual((e["donem_borcu_kurus"], e["gelecek_taksit_kurus"]), (200 * TL, 0))
         self.assertEqual(self._al("/api/ben/ekstre")["taksitler"], [])
 
+    # Hazır geçmişli müşteri yardımcıları.
+    def _devral(self, kod=201):
+        self.saat.zaman += 60
+        yanit = self.istemci.post("/api/ziyaretci", json={"hazir_gecmis": True})
+        self.assertEqual(yanit.status_code, kod, yanit.text)
+        return yanit.json()
+
+    def _hesaplarin_islemleri(self, musteri_id, kaynak, sonra=0):
+        return self.sim.db.execute(
+            "SELECT COUNT(*) FROM islemler i JOIN hesaplar h ON h.id IN (i.gonderen_hesap_id, i.alan_hesap_id)"
+            " WHERE h.musteri_id = ? AND i.kaynak = ? AND i.zaman > ?", (musteri_id, kaynak, sonra)).fetchone()[0]
+
+    # Devralınan müşteri geçmişiyle gelir, ziyaretçi onu kullanabilir ve simülasyon onu yaşatmayı sürdürür.
+    def test_hazir_gecmisli_musteri_devralinir_ve_yasamaya_devam_eder(self):
+        yanit = self._devral()
+        m = yanit["musteri_id"]
+        basliklar = {"X-Ziyaretci-Anahtar": yanit["anahtar"]}
+        satir = self.sim.db.execute("SELECT profil, olusturma FROM musteriler WHERE id = ?", (m,)).fetchone()
+        self.assertIn(satir["profil"], ziyaretci.DEVRALINABILIR_PROFILLER)
+        self.assertLess(satir["olusturma"], self.saat.zaman - GUN)
+        devir = self.saat.zaman
+        self.assertGreater(self._hesaplarin_islemleri(m, "SIMULASYON"), 10)
+        ben = self.istemci.get("/api/ben", headers=basliklar).json()
+        # Geçmişteki bildirimler okunmuş sayılır; yalnız hoş geldin mesajı yenidir.
+        self.assertEqual(ben["okunmamis_bildirim"], 1)
+        self.assertEqual(self.istemci.get("/api/ben/ekstre", headers=basliklar).status_code, 200)
+        # Seçilen müşteri olay günlüğüne yazılır.
+        self.assertEqual(self.gunluk_deposu.olaylar(0)[-1].veri["musteri_id"], m)
+        # Kredi kartı günlük limitinin üst sınırı müşterinin kart limitidir.
+        kredi_limiti = -self.sim.db.execute("SELECT alt_sinir_kurus FROM hesaplar WHERE musteri_id = ? AND tur = 'KREDI_KARTI'",
+                                            (m,)).fetchone()[0]
+        self.assertEqual(ben["kart_limit_araligi"]["en_cok_kurus"]["KREDI"], kredi_limiti)
+
+        # Ziyaretçi müşteriyle işlem yapabilir.
+        kredi = next(k for k in ben["kartlar"] if k["tur"] == "KREDI" and k["durum"] == "AKTIF")
+        self.saat.zaman += 60
+        harcama = self.istemci.post("/api/ben/kart-harcama", headers=basliklar,
+                                    json={"kart_id": kredi["id"], "is_yeri_id": self.market["id"], "tutar_kurus": 900 * TL,
+                                          "taksit": 9})
+        self.assertEqual(harcama.status_code, 200, harcama.text)
+
+        # Simülasyon müşterinin günlük hayatını planlamaya devam eder; otomatik kart ödemesi gelecek taksitleri peşin kapatmaz.
+        self._ilerle(35)
+        self.assertGreater(self._hesaplarin_islemleri(m, "SIMULASYON", devir), 0)
+        ozet = self.istemci.get("/api/ben/ekstre", headers=basliklar).json()
+        self.assertGreater(ozet["gelecek_taksit_kurus"], 0)
+        self.assertGreaterEqual(ozet["borc_kurus"], ozet["gelecek_taksit_kurus"])
+
+        # İkinci devir başka bir müşteriyi seçer.
+        self.assertNotEqual(self._devral()["musteri_id"], m)
+
+        # Yeniden açılışta aynı durum kurulur.
+        tablolar = ("devralinan_musteriler", "musteriler")
+        once = _ozet(self.sim.db), [self.sim.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), [yeniden.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]), once)
+        self.sim = yeniden
+
+    # Devredilecek müşteri sınırı dolunca anlaşılır bir hata döner.
+    def test_devralma_siniri(self):
+        eski = ziyaretci.EN_FAZLA_DEVRALINAN
+        ziyaretci.EN_FAZLA_DEVRALINAN = 1
+        self.addCleanup(setattr, ziyaretci, "EN_FAZLA_DEVRALINAN", eski)
+        self._devral()
+        self.assertIn("kalmadı", self._devral(kod=422)["detail"])
+
     def test_taksit_yeniden_acilista_korunur(self):
         self._harca(1_200 * TL, taksit=6)
         self._sonraki_kesime_kadar()

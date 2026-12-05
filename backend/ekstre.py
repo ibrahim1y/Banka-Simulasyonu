@@ -230,6 +230,15 @@ def ekstre_ozeti(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict | 
                                      (hesap["id"],))]
     musteri = db.execute("SELECT ziyaretci_anahtar_ozeti IS NOT NULL FROM musteriler WHERE id = ?", (musteri_id,)).fetchone()[0]
     gun = kesim_gunu(hesap["id"], None) if musteri else None
+    # Kesim günü her ay aynıdır; geçmişi olan (ör. devralınmış) müşteride son kesimin gününden okunur.
+    if ekstreler:
+        gun = istanbul_saati(ekstreler[0]["kesim"]).day
+    elif db.execute("SELECT 1 FROM devralinan_musteriler WHERE musteri_id = ?", (musteri_id,)).fetchone() is not None:
+        # Henüz ekstresi kesilmemiş devralınan müşteride kesim, simülasyondaki ödeme alışkanlığından çıkar.
+        from uretici import musteri_ozellikleri
+        tohum = int(db.execute("SELECT deger FROM simulasyon_durumu WHERE anahtar = 'tohum'").fetchone()[0])
+        profil = db.execute("SELECT profil FROM musteriler WHERE id = ?", (musteri_id,)).fetchone()[0]
+        gun = kesim_gunu(hesap["id"], musteri_ozellikleri(tohum, musteri_id, profil).kk_odeme_gunu)
     limit = -(hesap["alt_sinir_kurus"] or 0)
     return {"hesap_id": hesap["id"], "limit_kurus": limit, "borc_kurus": max(-hesap["bakiye_kurus"], 0),
             "kullanilabilir_kurus": hesap["bakiye_kurus"] + limit, "kesim_gunu": gun, "bu_donem_harcama_kurus": bu_donem,

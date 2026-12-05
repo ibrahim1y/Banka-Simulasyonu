@@ -188,11 +188,12 @@ export default function Hesabim() {
       });
   }, [anahtar, ben]);
 
-  const olustur = async () => {
+  // hazirGecmis verilirse boş müşteri yerine geçmişi simülasyonda oluşmuş bir müşteri devralınır.
+  const olustur = async (hazirGecmis = false) => {
     setOlusturuluyor(true);
     setHata(null);
     try {
-      const { anahtar: yeniAnahtar } = await apiGonder('/api/ziyaretci');
+      const { anahtar: yeniAnahtar } = await apiGonder('/api/ziyaretci', hazirGecmis === true ? { hazir_gecmis: true } : undefined);
       anahtariYaz(yeniAnahtar);
       setHareketler([]);
       setSonaGelindi(false);

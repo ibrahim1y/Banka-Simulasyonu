@@ -185,3 +185,14 @@ test('kredi kartıyla taksitli harcama yapılır ve Kartlar bölümünde görün
   await expect(ekstreKutu).toContainText('₺1.200,00');
   await expect(ekstreKutu).toContainText('₺400,00');
 });
+
+// Hazır geçmişli müşteriyle başlanınca simülasyonda oluşmuş hareketler hemen görünür.
+test('hazır geçmişli müşteri geçmiş hareketleriyle açılır', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Hazır geçmişli müşteriyle başla' }).click();
+  await expect(page.getByRole('heading', { name: /^Merhaba, / })).toBeVisible();
+  await bolumeGit(page, 'Hesaplar');
+  await expect(kutu(page, 'Hesap hareketleri').getByRole('listitem').nth(4)).toBeVisible();
+  await page.getByRole('button', { name: /Bildirimler/ }).click();
+  await expect(page.getByText(/geçmişindeki maaşlar, harcamalar/)).toBeVisible();
+});

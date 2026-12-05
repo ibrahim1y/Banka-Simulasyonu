@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 8
+SEMA_SURUMU = 9
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -19,7 +19,8 @@ SEMA_SURUMU = 8
 # Sürüm 7 işlem türlerine döviz alış ve satışını ekler; CHECK kısıtı değiştiği için eski dosyalar
 # yükseltilemez, temel veritabanı yeniden üretilmelidir.
 # Sürüm 8 işlem türlerine kredi kartı faizi ve vergisini ekler; eski dosyalar yükseltilemez.
-YUKSELTILEBILIR_SURUMLER = ()
+# Sürüm 9 yalnızca devralinan_musteriler tablosunu ekler; sürüm 8 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (8,)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -392,6 +393,13 @@ CREATE TABLE IF NOT EXISTS taksitler (
     zaman INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS taksitler_hesap ON taksitler(hesap_id);
+
+-- Ziyaretçiye devredilmiş, geçmişi simülasyonda oluşmuş müşteriler. Bunlar ziyaretçi anahtarıyla
+-- kullanılır ama simülasyon onların günlük hayatını (maaş, harcama, fatura, kart borcu) planlamaya devam eder.
+CREATE TABLE IF NOT EXISTS devralinan_musteriler (
+    musteri_id INTEGER PRIMARY KEY REFERENCES musteriler(id),
+    zaman INTEGER NOT NULL
+);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

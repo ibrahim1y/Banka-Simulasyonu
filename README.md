@@ -14,6 +14,7 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 
 **Hesabım (ziyaretçinin müşterisi)**
 - Ad, e-posta veya şifre istenmeden açılan kurgusal müşteri. İçinde 25.000 TL bakiyeli vadesiz hesap, banka kartı ve kredi kartı bulunur.
+- Hazır geçmişli müşteriyle başlama: simülasyonda aylardır yaşayan bir müşteri ziyaretçiye devredilir; maaşları, harcamaları, faturaları ve kredi kartı ekstreleri hazır gelir, günlük hayatı simülasyonda sürer.
 - Tanıdıklara veya hesap numarasıyla başka müşterilere havale.
 - Takma ad (kolay adres): vadesiz hesaba `@takmaad` tanımlama, değiştirme, kaldırma ve `@takmaad` ile maskeli alıcı önizlemeli havale.
 - Kumbara: para üstünü otomatik biriktirme (banka kartı harcamaları bir sonraki 10 TL'ye yuvarlanır), birikim hedefi ve ilerleme takibi, kumbaraya para yatırma ve çekme, yıllık faiz bilgisi ve aylık tahmini net faiz gösterimi.

@@ -63,7 +63,9 @@ class SemaTestleri(unittest.TestCase):
              # Otomatik yatırım izni, giriş geçmişi, döviz ve altın tabloları.
              "otomatik_yatirim_izinleri", "otomatik_aktarimlar", "oturumlar", "doviz_hesaplari", "doviz_islemleri",
              # Kredi kartı ekstreleri ve taksitler.
-             "ekstreler", "taksitler"},
+             "ekstreler", "taksitler",
+             # Ziyaretçiye devredilmiş müşteriler.
+             "devralinan_musteriler"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):
@@ -79,11 +81,14 @@ class SemaTestleri(unittest.TestCase):
         self.db.execute("DROP TABLE kart_ayarlari")
         # Sürüm 5 dosyasında onay bekleyen işlemler tablosu yoktur; yükseltmede eklenir.
         self.db.execute("DROP TABLE bekleyen_islemler")
+        # Sürüm 8 dosyasında devralınan müşteriler tablosu yoktur; yükseltmede eklenir.
+        self.db.execute("DROP TABLE devralinan_musteriler")
         self.db.execute(f"PRAGMA user_version = {veritabani.YUKSELTILEBILIR_SURUMLER[-1]}")
         veritabani.semayi_kur(self.db)
         self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], veritabani.SEMA_SURUMU)
         self.db.execute("SELECT * FROM kart_ayarlari")
         self.db.execute("SELECT * FROM bekleyen_islemler")
+        self.db.execute("SELECT * FROM devralinan_musteriler")
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM musteriler").fetchone()[0], 1)
 
     # Sürüm 3 dosyasında yeni hesap türünü kabul etmeyen CHECK kısıtı vardır, yükseltilmeden reddedilir.

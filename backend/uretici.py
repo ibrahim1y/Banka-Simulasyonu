@@ -469,8 +469,10 @@ class Planlayici:
 
         # Yalnızca gün başlamadan önce açılmış müşteriler planlanır. Gün içinde açılan bir ziyaretçi
         # müşterisi ertesi günden itibaren hesaba katılır; böylece planın ne zaman yapıldığı sonucu değiştirmez.
+        # Ziyaretçiye devredilmiş müşteriler ziyaretçi sayılmaz; hayatları planlanmaya devam eder.
         musteriler = self.db.execute(
-            "SELECT id, profil, sehir, ziyaretci_anahtar_ozeti IS NOT NULL AS ziyaretci FROM musteriler"
+            "SELECT id, profil, sehir, ziyaretci_anahtar_ozeti IS NOT NULL"
+            " AND id NOT IN (SELECT musteri_id FROM devralinan_musteriler) AS ziyaretci FROM musteriler"
             " WHERE olusturma < ? ORDER BY id", (gun_baslangici,)).fetchall()
         tanidiklar: dict[int, list[tuple[int, str]]] = {}
         for satir in self.db.execute("SELECT musteri_id, tanidik_id, iliski FROM tanidiklar ORDER BY musteri_id, tanidik_id"):
@@ -772,7 +774,11 @@ class Uygulayici:
             vadesiz, kredi = self._hesap(m, "VADESIZ"), self._hesap(m, "KREDI_KARTI")
             profil_adi = self.db.execute("SELECT profil FROM musteriler WHERE id = ?", (m,)).fetchone()[0]
             kalan = int(musteri_ozellikleri(self.ayar.tohum, m, profil_adi).aylik_gelir_kurus * KK_ODEMEDE_KALAN_PAY)
-            tutar = min(-kredi["bakiye_kurus"], vadesiz["bakiye_kurus"] - kalan)
+            # Devralınan müşteride ziyaretçinin taksitli harcamaları olabilir; otomatik ödeme henüz
+            # faturalanmamış taksitleri peşin kapatmaz, yalnız faturalanmış borcu öder.
+            import ekstre
+            borc = max(-kredi["bakiye_kurus"] - ekstre.gelecek_taksitler(self.db, kredi["id"]), 0)
+            tutar = min(borc, vadesiz["bakiye_kurus"] - kalan)
             if tutar <= 0:
                 return None
             return self.motor.isle(IslemIstegi(olay.zaman, "KREDI_KARTI_ODEME", "SIMULASYON", vadesiz["id"], kredi["id"],
@@ -803,6 +809,10 @@ class Uygulayici:
             istek = self.db.execute("SELECT * FROM para_istekleri WHERE id = ?", (istek_id,)).fetchone()
             # İstek bu arada geri alınmış olabilir. Ödemek isteyenin bakiyesi yetmezse istek reddedilir.
             if istek is None or istek["durum"] != "BEKLIYOR":
+                return None
+            # Planlandıktan sonra ödeyecek kişi bir ziyaretçiye devredildiyse isteği artık o yanıtlar.
+            if self.db.execute("SELECT ziyaretci_anahtar_ozeti IS NOT NULL FROM musteriler WHERE id = ?",
+                               (istek["odeyen_musteri_id"],)).fetchone()[0]:
                 return None
             if ode:
                 sonuc = istegi_ode(self.motor, self.db, istek, olay.zaman, "SIMULASYON")

@@ -19,6 +19,8 @@ import {
 } from '../../kredi.js';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
 import BolumBasligi from './BolumBasligi.jsx';
+// Serbest faizli kredi hesaplayıcı Birikim bölümünden buraya taşındı.
+import KrediHesaplayici from './KrediHesaplayici.jsx';
 import KrediNotuKarti from './KrediNotuKarti.jsx';
 
 const VARSAYILAN_VADELER = [3, 6, 12, 24, 36];
@@ -669,7 +671,7 @@ export default function KredilerBolumu() {
     <div className="space-y-6">
       <BolumBasligi
         baslik="Krediler"
-        aciklama="Kredi notunuzu inceleyin, ihtiyaç kredisi ön değerlendirmesi yapın ve açık kredilerinizi yönetin."
+        aciklama="Kredi notunuzu inceleyin, ihtiyaç kredisi ön değerlendirmesi yapın, kredi hesaplayın ve açık kredilerinizi yönetin."
         okunmamis={ben.okunmamis_bildirim}
         yenile={yenile}
       />
@@ -750,6 +752,9 @@ export default function KredilerBolumu() {
                   </p>
                 </div>
               </Kutu>
+
+              {/* Başvurudan bağımsız, faizi kullanıcının girdiği bilgilendirme amaçlı kredi hesaplayıcı. */}
+              <KrediHesaplayici />
             </div>
 
             <div className="min-w-0 space-y-6">

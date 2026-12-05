@@ -1,8 +1,8 @@
 // Birikim bölümü: vadeli mevduat, kumbara, kategori bütçeleri ve kredi hesaplayıcı.
+// Kredi hesaplayıcı Krediler bölümüne taşındı; bu bölümde vadeli mevduat, bütçeler ve kumbara kalır.
 import { useOutletContext } from 'react-router';
 import BolumBasligi from './BolumBasligi.jsx';
 import Butceler from './Butceler.jsx';
-import KrediHesaplayici from './KrediHesaplayici.jsx';
 import Kumbara from './Kumbara.jsx';
 import VadeliMevduat from './VadeliMevduat.jsx';
 
@@ -14,7 +14,7 @@ export default function BirikimBolumu() {
     <div className="space-y-6">
       <BolumBasligi
         baslik="Birikim"
-        aciklama="Vadeli mevduat ve kumbara ile birikim yapın, aylık kategori bütçelerinizi takip edin ve kredi hesaplayın."
+        aciklama="Vadeli mevduat ve kumbara ile birikim yapın ve aylık kategori bütçelerinizi takip edin."
         okunmamis={ben.okunmamis_bildirim}
         yenile={yenile}
       />
@@ -23,7 +23,6 @@ export default function BirikimBolumu() {
         <div className="min-w-0 space-y-6">
           <VadeliMevduat vadeli={vadeli} vadesiz={vadesiz} yenile={yenile} />
           <Butceler butceler={ben.butceler} yenile={yenile} />
-          <KrediHesaplayici />
         </div>
         <div className="min-w-0">
           <Kumbara kumbara={ben.kumbara} vadesiz={vadesiz} yenile={yenile} />

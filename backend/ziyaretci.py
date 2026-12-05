@@ -20,6 +20,7 @@ from para import istanbul_saati, kurus_bicimle
 from sorgular import bu_ayki_kategori_harcamasi, bu_ayki_otomatik_aktarim
 from veritabani import DOVIZ_BIRIMLERI, IS_YERI_KATEGORILERI
 import doviz
+import ekstre
 from simulasyon import Simulasyon
 from uretici import (_agirlikli, _ay_ekle, _rng, acik_sistem_hesabi, hesap_ac, istegi_ode, istegi_reddet, kart_ekle,
                      sistem_hesabi, vadeli_kapat)
@@ -212,9 +213,12 @@ class ZiyaretciServisi:
     def doviz_sat(self, musteri_id: int, birim: str, miktar: int) -> dict:
         return self.sim.ziyaretci_olayi("DOVIZ_SAT", {"musteri_id": musteri_id, "birim": birim, "miktar": miktar})
 
-    def kart_harcamasi(self, musteri_id: int, kart_id: int, is_yeri_id: int, tutar_kurus: int) -> IslemSonucu:
-        return self.sim.ziyaretci_olayi("KART_HARCAMA", {
-            "musteri_id": musteri_id, "kart_id": kart_id, "is_yeri_id": is_yeri_id, "tutar_kurus": tutar_kurus})
+    def kart_harcamasi(self, musteri_id: int, kart_id: int, is_yeri_id: int, tutar_kurus: int, taksit: int = 1) -> IslemSonucu:
+        veri = {"musteri_id": musteri_id, "kart_id": kart_id, "is_yeri_id": is_yeri_id, "tutar_kurus": tutar_kurus}
+        # Taksit sayısı yalnızca taksitli harcamada yazılır; eski olaylar değişmeden yeniden oynatılır.
+        if taksit > 1:
+            veri["taksit"] = taksit
+        return self.sim.ziyaretci_olayi("KART_HARCAMA", veri)
 
     def kredi_karti_odemesi(self, musteri_id: int, tutar_kurus: int) -> IslemSonucu:
         return self.sim.ziyaretci_olayi("KREDI_KARTI_ODEME", {"musteri_id": musteri_id, "tutar_kurus": tutar_kurus})
@@ -400,10 +404,19 @@ class ZiyaretciServisi:
             self.db.execute("UPDATE bekleyen_islemler SET durum = 'IPTAL' WHERE id = ?", (b["id"],))
 
     def _kart_harcamasi(self, zaman: int, veri: dict) -> IslemSonucu:
-        kart = self.db.execute("SELECT hesap_id FROM kartlar WHERE id = ? AND musteri_id = ?",
+        kart = self.db.execute("SELECT hesap_id, tur FROM kartlar WHERE id = ? AND musteri_id = ?",
                                (veri["kart_id"], veri["musteri_id"])).fetchone()
         if kart is None:
             raise GecersizIstek("Kart bulunamadı")
+        # Taksit yalnız kredi kartı ve sanal kartla, belirli bir tutarın üstündeki harcamada yapılır.
+        taksit = veri.get("taksit", 1)
+        if taksit != 1:
+            if taksit not in ekstre.TAKSIT_SECENEKLERI:
+                raise GecersizIstek("Geçersiz taksit sayısı")
+            if kart["tur"] not in ("KREDI", "SANAL"):
+                raise GecersizIstek("Taksit yalnız kredi kartıyla yapılabilir")
+            if veri["tutar_kurus"] < ekstre.TAKSIT_EN_AZ_KURUS:
+                raise GecersizIstek(f"Taksit için tutar en az {kurus_bicimle(ekstre.TAKSIT_EN_AZ_KURUS)} olmalı")
         yer = self.db.execute("SELECT hesap_id, ad FROM is_yerleri WHERE id = ? AND kategori <> 'FATURA'",
                               (veri["is_yeri_id"],)).fetchone()
         if yer is None:
@@ -411,6 +424,12 @@ class ZiyaretciServisi:
         sonuc = self.sim.motor.isle(IslemIstegi(
             zaman, "KART_HARCAMA", "ZIYARETCI", kart["hesap_id"], yer["hesap_id"], veri["tutar_kurus"], yer["ad"],
             musteri_id=veri["musteri_id"], kart_id=veri["kart_id"], is_yeri_id=veri["is_yeri_id"]))
+        # Taksitli harcama kaydedilir; her hesap kesiminde bir taksiti ekstreye girer.
+        if sonuc.karar != "RET" and taksit > 1:
+            with self.db:
+                self.db.execute("INSERT INTO taksitler (islem_id, hesap_id, musteri_id, taksit_sayisi, tutar_kurus, zaman)"
+                                " VALUES (?, ?, ?, ?, ?, ?)", (sonuc.islem_id, kart["hesap_id"], veri["musteri_id"], taksit,
+                                                               veri["tutar_kurus"], zaman))
         # Harcama kategorinin aylık bütçesinde bir eşiği geçtiyse müşteriye haber verilir.
         if sonuc.karar != "RET":
             self._butce_denetimi(zaman, veri["musteri_id"], veri["is_yeri_id"], veri["tutar_kurus"])
@@ -427,9 +446,14 @@ class ZiyaretciServisi:
             raise GecersizIstek("Kredi kartı hesabı yok")
         if veri["tutar_kurus"] > -kredi["bakiye_kurus"]:
             raise GecersizIstek("Ödeme tutarı kart borcundan fazla olamaz")
-        return self.sim.motor.isle(IslemIstegi(
+        sonuc = self.sim.motor.isle(IslemIstegi(
             zaman, "KREDI_KARTI_ODEME", "ZIYARETCI", vadesiz["id"], kredi["id"], veri["tutar_kurus"],
             "Kredi kartı borç ödemesi", musteri_id=m))
+        # Borç gelecek taksitlerin altına indiyse fazlası taksitlere önceden ödenmiş sayılır.
+        if sonuc.karar != "RET":
+            with self.db:
+                ekstre.erken_odemeyi_isle(self.db, kredi["id"])
+        return sonuc
 
     def _yatirim_hesabi(self, zaman: int) -> int:
         satir = self.db.execute("SELECT id FROM hesaplar WHERE tur = 'SISTEM' AND ad = ?", (YATIRIM_HESABI,)).fetchone()

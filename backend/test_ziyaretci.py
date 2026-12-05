@@ -11,7 +11,9 @@ import api_ziyaretci
 import koruma
 import main
 import ziyaretci
+import ekstre
 from islem_motoru import GUN, tutarlilik_denetimi
+from para import gun_baslangici  # Geç ödeme testinde gün sınırı için.
 from olay_gunlugu import PostgresOlayGunlugu, SqliteOlayGunlugu, hata_ozeti
 from simulasyon import Simulasyon, calisma_kopyasi_ac
 from test_simulasyon import SahteSaat
@@ -842,6 +844,124 @@ class ZiyaretciTestleri(unittest.TestCase):
         self._gonder("/api/ben/doviz/sat", {"birim": "XAU", "miktar": 100})
         tablolar = ("otomatik_yatirim_izinleri", "otomatik_aktarimlar", "oturumlar", "doviz_hesaplari", "doviz_islemleri",
                     "bildirimler")
+        once = _ozet(self.sim.db), [self.sim.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), [yeniden.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]), once)
+        self.sim = yeniden
+
+    # Kredi kartı ekstresi yardımcıları.
+    def _kredi_hesabi(self):
+        return next(h for h in self.ben["hesaplar"] if h["tur"] == "KREDI_KARTI")
+
+    def _harca(self, tutar, taksit=1, kart=None, kod=200):
+        return self._gonder("/api/ben/kart-harcama", {"kart_id": (kart or self.kredi_karti)["id"], "is_yeri_id": self.market["id"],
+                                                     "tutar_kurus": tutar, "taksit": taksit}, kod)
+
+    def _ilerle(self, gun):
+        self.saat.zaman += gun * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+
+    def _sonraki_kesime_kadar(self):
+        """Saati, kartın bir sonraki hesap kesiminin hemen sonrasına getirir ve o ekstreyi döner."""
+        hesap_id = self._kredi_hesabi()["id"]
+        once = self.sim.db.execute("SELECT COUNT(*) FROM ekstreler WHERE hesap_id = ?", (hesap_id,)).fetchone()[0]
+        for _ in range(32):
+            self._ilerle(1)
+            sayi = self.sim.db.execute("SELECT COUNT(*) FROM ekstreler WHERE hesap_id = ?", (hesap_id,)).fetchone()[0]
+            if sayi > once:
+                return self.sim.db.execute("SELECT * FROM ekstreler WHERE hesap_id = ? ORDER BY kesim DESC LIMIT 1",
+                                           (hesap_id,)).fetchone()
+        self.fail("Hesap kesimi olmadı")
+
+    # Taksit yalnız kredi kartıyla, izin verilen sayılarla ve alt sınırın üstündeki tutarda yapılır.
+    def test_taksit_kurallari(self):
+        self._harca(1_200 * TL, taksit=3)
+        self.assertEqual([tuple(s) for s in self.sim.db.execute("SELECT taksit_sayisi, tutar_kurus, faturalanan FROM taksitler")],
+                         [(3, 1_200 * TL, 0)])
+        self._harca(1_200 * TL, taksit=4, kod=422)
+        self._harca(100 * TL, taksit=3, kod=422)
+        self._harca(1_200 * TL, taksit=3, kart=self.banka_karti, kod=422)
+        # Tutarın tamamı limitten hemen düşer.
+        self.assertEqual(self._bakiye(self._kredi_hesabi()["id"]), -1_200 * TL)
+
+    # Kesimde dönem borcu peşin harcama artı ilk taksittir; asgari ödenip kalanı ödenmezse sonraki kesimde akdi
+    # faiz ve vergisi işlenir, ikinci taksit de yeni ekstreye girer.
+    def test_ekstre_asgari_odeme_ve_akdi_faiz(self):
+        self._harca(1_000 * TL)
+        self._harca(900 * TL, taksit=3)
+        e = self._sonraki_kesime_kadar()
+        self.assertEqual((e["donem_borcu_kurus"], e["gelecek_taksit_kurus"]), (1_300 * TL, 600 * TL))
+        self.assertEqual(e["asgari_kurus"], 260 * TL)
+        ozet = self._al("/api/ben/ekstre")
+        self.assertEqual(ozet["ekstreler"][0]["durum"], "ACIK")
+        self.assertEqual(ozet["taksitler"][0]["faturalanan"], 1)
+        self.assertTrue(any("ekstreniz kesildi" in b["mesaj"] for b in self._al("/api/ben/bildirimler")))
+
+        self._gonder("/api/ben/kredi-karti-odeme", {"tutar_kurus": 260 * TL})
+        self.assertEqual(self._al("/api/ben/ekstre")["ekstreler"][0]["durum"], "ASGARI_ODENDI")
+        yeni = self._sonraki_kesime_kadar()
+        gun = max(round((yeni["kesim"] - e["son_odeme"]) / GUN), 1)
+        faiz = 1_040 * TL * ekstre.AKDI_FAIZ_ONBINDE * gun // (10_000 * 30)
+        vergi = faiz * ekstre.FAIZ_VERGISI_ONBINDE // 10_000
+        self.assertEqual((yeni["faiz_kurus"], yeni["vergi_kurus"]), (faiz, vergi))
+        self.assertEqual(yeni["donem_borcu_kurus"], 1_040 * TL + 300 * TL + faiz + vergi)
+        self.assertEqual(yeni["gelecek_taksit_kurus"], 300 * TL)
+
+    # Asgari ödenmezse ödenmeyen asgari kısma gecikme, kalanına akdi faiz uygulanır; tamamı ödenirse faiz yoktur.
+    def test_ekstre_gecikme_ve_tam_odeme(self):
+        self._harca(2_000 * TL)
+        e = self._sonraki_kesime_kadar()
+        yeni = self._sonraki_kesime_kadar()
+        gun = max(round((yeni["kesim"] - e["son_odeme"]) / GUN), 1)
+        self.assertEqual(yeni["faiz_kurus"], (400 * TL * ekstre.GECIKME_FAIZ_ONBINDE + 1_600 * TL * ekstre.AKDI_FAIZ_ONBINDE) * gun
+                         // (10_000 * 30))
+        self.assertEqual(self._al("/api/ben/ekstre")["ekstreler"][1]["durum"], "GECIKMEDE")
+        self._gonder("/api/ben/kredi-karti-odeme", {"tutar_kurus": yeni["donem_borcu_kurus"]})
+        son = self._sonraki_kesime_kadar()
+        self.assertEqual((son["faiz_kurus"], son["donem_borcu_kurus"]), (0, 0))
+
+    # Son ödemeden sonra ödenen borç "geç ödendi" sayılır; faiz yalnız ödeme gününe kadar işler.
+    def test_gec_odeme_faizi_odeme_gunune_kadar_isler(self):
+        self._harca(1_000 * TL)
+        e = self._sonraki_kesime_kadar()
+        while self.saat.zaman < e["son_odeme"] + 5 * GUN:
+            self._ilerle(1)
+        self._gonder("/api/ben/kredi-karti-odeme", {"tutar_kurus": 1_000 * TL})
+        self.assertEqual(self._al("/api/ben/ekstre")["ekstreler"][0]["durum"], "GEC_ODENDI")
+        odeme = self.sim.db.execute("SELECT MAX(zaman) FROM islemler WHERE tur = 'KREDI_KARTI_ODEME'").fetchone()[0]
+        gun = (gun_baslangici(odeme) - e["son_odeme"] - 1) // GUN
+        self.assertGreater(gun, 0)
+        yeni = self._sonraki_kesime_kadar()
+        beklenen = (200 * TL * ekstre.GECIKME_FAIZ_ONBINDE + 800 * TL * ekstre.AKDI_FAIZ_ONBINDE) * gun // (10_000 * 30)
+        self.assertEqual(yeni["faiz_kurus"], beklenen)
+        self.assertEqual(self._al("/api/ben/ekstre")["ekstreler"][1]["durum"], "GEC_ODENDI")
+
+    # Gelecek taksitler dahil bütün borç ödenirse taksit kapanır, sonraki peşin harcama ertelenmez.
+    def test_tum_borc_odenince_taksitler_kapanir(self):
+        self._harca(1_200 * TL, taksit=3)
+        self._sonraki_kesime_kadar()
+        self._gonder("/api/ben/kredi-karti-odeme", {"tutar_kurus": 1_200 * TL})
+        ozet = self._al("/api/ben/ekstre")
+        self.assertEqual((ozet["taksitler"], ozet["gelecek_taksit_kurus"]), ([], 0))
+        self._harca(500 * TL)
+        e = self._sonraki_kesime_kadar()
+        self.assertEqual((e["donem_borcu_kurus"], e["gelecek_taksit_kurus"]), (500 * TL, 0))
+
+    # Dönem borcundan fazla ödenen kısım son taksitleri kapatır; kalan taksit tutarı doğru faturalanır.
+    def test_kismi_erken_odeme_son_taksitleri_kapatir(self):
+        self._harca(1_200 * TL, taksit=3)
+        self._sonraki_kesime_kadar()
+        self._gonder("/api/ben/kredi-karti-odeme", {"tutar_kurus": 1_000 * TL})
+        ozet = self._al("/api/ben/ekstre")
+        self.assertEqual((ozet["gelecek_taksit_kurus"], ozet["taksitler"][0]["kalan_kurus"]), (200 * TL, 200 * TL))
+        e = self._sonraki_kesime_kadar()
+        self.assertEqual((e["donem_borcu_kurus"], e["gelecek_taksit_kurus"]), (200 * TL, 0))
+        self.assertEqual(self._al("/api/ben/ekstre")["taksitler"], [])
+
+    def test_taksit_yeniden_acilista_korunur(self):
+        self._harca(1_200 * TL, taksit=6)
+        self._sonraki_kesime_kadar()
+        tablolar = ("taksitler", "ekstreler")
         once = _ozet(self.sim.db), [self.sim.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]
         yeniden = self._sunucu(self.gunluk_deposu, self.saat)
         self.assertEqual((_ozet(yeniden.db), [yeniden.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]), once)

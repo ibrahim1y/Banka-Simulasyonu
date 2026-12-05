@@ -61,7 +61,9 @@ class SemaTestleri(unittest.TestCase):
              # Onay bekleyen havaleler.
              "bekleyen_islemler",
              # Otomatik yatırım izni, giriş geçmişi, döviz ve altın tabloları.
-             "otomatik_yatirim_izinleri", "otomatik_aktarimlar", "oturumlar", "doviz_hesaplari", "doviz_islemleri"},
+             "otomatik_yatirim_izinleri", "otomatik_aktarimlar", "oturumlar", "doviz_hesaplari", "doviz_islemleri",
+             # Kredi kartı ekstreleri ve taksitler.
+             "ekstreler", "taksitler"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):
@@ -88,7 +90,8 @@ class SemaTestleri(unittest.TestCase):
     def test_surum_3_reddedilir(self):
         # Sürüm 4 de yeni türler yüzünden yükseltilemez; ikisi birlikte denenir.
         # Sürüm 5 ve 6 da yeni döviz işlem türleri yüzünden yükseltilemez.
-        for surum in (3, 4, 5, 6):
+        # Sürüm 7 de kredi kartı faizi işlem türleri yüzünden yükseltilemez.
+        for surum in (3, 4, 5, 6, 7):
             self.db.execute(f"PRAGMA user_version = {surum}")
             with self.assertRaises(veritabani.SemaSurumuHatasi):
                 veritabani.semayi_kur(self.db)

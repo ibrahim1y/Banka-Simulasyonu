@@ -22,6 +22,10 @@ const YENILEME_ARALIGI_MS = 15_000;
 // Para istekleri ve düzenli ödeme talimatları da sayfayla birlikte getirilir.
 // Vadeli mevduat seçenekleri ve hesapları da sayfayla birlikte getirilir.
 // Onay bekleyen şüpheli işlemler de sayfayla birlikte getirilir.
+// Kredi kartı ekstresi de sayfayla birlikte getirilir; kredi kartı yoksa 404 null olarak karşılanır.
+const ekstreGetir = () =>
+  apiAl('/api/ben/ekstre').catch((e) => (e instanceof ApiHatasi && e.durum === 404 ? null : Promise.reject(e)));
+
 const getir = () =>
   Promise.all([
     apiAl('/api/ben'),
@@ -31,6 +35,7 @@ const getir = () =>
     apiAl('/api/ben/talimatlar'),
     apiAl('/api/ben/vadeli'),
     apiAl('/api/ben/bekleyen-islemler'),
+    ekstreGetir(),
   ]);
 
 // Bakiyenin altındaki hızlı işlemler. İlk üçü aşağıdaki formun ilgili sekmesini açar.
@@ -96,6 +101,8 @@ export default function Hesabim() {
   const [vadeli, setVadeli] = useState(null);
   // Onay bekleyen ve son sonuçlanan şüpheli havale kayıtları.
   const [bekleyenIslemler, setBekleyenIslemler] = useState([]);
+  // Kredi kartı ekstresi ve taksit verisi durumu.
+  const [ekstre, setEkstre] = useState(null);
   const [sonaGelindi, setSonaGelindi] = useState(false);
   const [eskilerYukleniyor, setEskilerYukleniyor] = useState(false);
   const [hata, setHata] = useState(null);
@@ -108,14 +115,16 @@ export default function Hesabim() {
   // Para istekleri ve talimatları yenileme yanıtıyla güncellenir.
   // Vadeli mevduat verisi de yenileme yanıtıyla güncellenir.
   // Onay bekleyen işlemler listesi de yenileme yanıtıyla güncellenir.
+  // Kredi kartı ekstresi verisi de yenileme yanıtıyla güncellenir.
   const uygula = useCallback(
-    ([yeniBen, ilkSayfa, yeniAnaliz, yeniIstekler, yeniTalimatlar, yeniVadeli, yeniBekleyenler]) => {
+    ([yeniBen, ilkSayfa, yeniAnaliz, yeniIstekler, yeniTalimatlar, yeniVadeli, yeniBekleyenler, yeniEkstre]) => {
       setBen(yeniBen);
       setAnaliz(yeniAnaliz);
       setIstekler(yeniIstekler);
       setTalimatlar(yeniTalimatlar);
       setVadeli(yeniVadeli);
       setBekleyenIslemler(yeniBekleyenler ?? []);
+      setEkstre(yeniEkstre ?? null);
       setHareketler((onceki) => yenileriBasaEkle(onceki, ilkSayfa));
       if (ilkSayfa.length < SAYFA) setSonaGelindi(true);
       setHata(null);
@@ -129,6 +138,8 @@ export default function Hesabim() {
       anahtariYaz(null);
       setAnahtar(null);
       setBen(null);
+      // Oturum geçersizleştiğinde ekstre durumu temizlenir.
+      setEkstre(null);
       setNot('Önceki sanal müşterine ulaşılamadı. Yeni bir müşteri oluşturabilirsin.');
     } else {
       setHata(e.message);
@@ -221,6 +232,8 @@ export default function Hesabim() {
     setVadeli(null);
     // Müşteri unutulduğunda bekleyen işlemler listesi temizlenir.
     setBekleyenIslemler([]);
+    // Müşteri unutulduğunda kredi kartı ekstresi verisi temizlenir.
+    setEkstre(null);
     // Müşteri unutulduğunda oturum kaydı işareti de sıfırlanır.
     oturumKaydedilenRef.current = null;
     try {
@@ -242,6 +255,8 @@ export default function Hesabim() {
     talimatlar,
     vadeli,
     bekleyenIslemler,
+    // Kredi kartı ekstresi verisi alt bölümlerle paylaşılır.
+    ekstre,
     sonaGelindi,
     eskilerYukleniyor,
     dahaFazla,

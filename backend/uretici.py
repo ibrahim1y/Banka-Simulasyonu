@@ -615,6 +615,20 @@ class Planlayici:
             sahip, sayac = VADELI_SIRA_ARALIGI + v["hesap_id"], 0
             ekle(v["vade_sonu"] - gun_baslangici, "VADE", v["musteri_id"], v["hesap_id"])
 
+        # Kesim günü gelen kredi kartlarının ekstresi günün başında kesilir; son ödeme günü sabahı
+        # asgari tutarı ödenmemiş ekstreler için hatırlatma yapılır.
+        import ekstre
+        for kk in self.db.execute("SELECT h.id, h.musteri_id FROM hesaplar h JOIN musteriler m ON m.id = h.musteri_id"
+                                  " WHERE h.tur = 'KREDI_KARTI' AND m.olusturma < ? ORDER BY h.id", (gun_baslangici,)).fetchall():
+            oz = ozellikler.get(kk["musteri_id"])
+            if yerel.day == ekstre.kesim_gunu(kk["id"], oz.kk_odeme_gunu if oz else None):
+                sahip, sayac = EKSTRE_SIRA_ARALIGI + kk["id"], 0
+                ekle(10 * 60, "EKSTRE", kk["musteri_id"], kk["id"])
+        for e in self.db.execute("SELECT id, musteri_id FROM ekstreler WHERE son_odeme >= ? AND son_odeme < ?"
+                                 " AND asgari_kurus > 0 ORDER BY id", (gun_baslangici, gun_baslangici + GUN)).fetchall():
+            sahip, sayac = EKSTRE_SIRA_ARALIGI + 500_000 + e["id"], 0
+            ekle(10 * SAAT, "SON_ODEME", e["musteri_id"], e["id"])
+
         # Ayın ilk günü kumbaralara geçen ayın ortalama gün sonu bakiyesi üzerinden faiz işlenir.
         if yerel.day == 1:
             for k in self.db.execute("SELECT musteri_id, hesap_id FROM kumbaralar ORDER BY musteri_id").fetchall():
@@ -642,6 +656,8 @@ FAIZ_HESABI = "Faiz Giderleri"
 STOPAJ_HESABI = "Vergi Dairesi (Stopaj)"
 VADELI_SIRA_ARALIGI = 3_000_000
 KUMBARA_FAIZ_SIRA_ARALIGI = 4_000_000
+# Hesap kesimi ve son ödeme hatırlatmalarının sıra numarası aralığı.
+EKSTRE_SIRA_ARALIGI = 5_000_000
 # Kumbaranın kurgusal yıllık faizi (on binde bir) ve vadesiz sayıldığı için uygulanan stopaj.
 KUMBARA_FAIZI_ONBINDE = 3_000
 KUMBARA_STOPAJI_ONBINDE = 1_750
@@ -800,6 +816,14 @@ class Uygulayici:
             return vadeli_kapat(self.motor, self.db, olay.zaman, olay.veri[0], bozuldu=False)
         if olay.tur == "KUMBARA_FAIZ":
             return self._kumbara_faizi(olay)
+        # Kredi kartı hesap kesimi ve son ödeme hatırlatması.
+        if olay.tur in ("EKSTRE", "SON_ODEME"):
+            import ekstre
+            if olay.tur == "EKSTRE":
+                ekstre.ekstre_kes(self.motor, self.db, olay.zaman, olay.veri[0])
+            else:
+                ekstre.son_odeme_hatirlat(self.db, olay.zaman, olay.veri[0])
+            return None
         raise ValueError(f"Bilinmeyen olay türü: {olay.tur}")
 
     # Geçen ayın ortalama gün sonu bakiyesine aylık faiz. Açılmadan önceki günlerde bakiye sıfır sayılır.

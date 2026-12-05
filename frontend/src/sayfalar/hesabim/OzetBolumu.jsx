@@ -43,7 +43,8 @@ function YuvarlakSimge({ cizim, vurgulu }) {
 }
 
 export default function OzetBolumu() {
-  const { ben, hareketler, vadeli, bekleyenIslemler, yenile } = useOutletContext();
+  // Kredi kartı özet kartında son ekstre bilgisini göstermek için ekstre bağlamdan alınır.
+  const { ben, hareketler, vadeli, bekleyenIslemler, ekstre, yenile } = useOutletContext();
   const gizli = useGizli();
 
   const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
@@ -130,7 +131,8 @@ export default function OzetBolumu() {
         </div>
 
         <div className="min-w-0 space-y-4">
-          {kredi && <KrediOzeti hesap={kredi} />}
+          {/* Kredi kartı özet kartı son ekstre bilgilerini gösterir ve tıklanınca Kartlar bölümüne gider. */}
+          {kredi && <KrediOzeti hesap={kredi} ekstre={ekstre} simdi={ben.simdi} yol="/kartlar" />}
 
           <Kutu
             baslik="Birikim özeti"

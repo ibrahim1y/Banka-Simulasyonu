@@ -1,5 +1,8 @@
-import { kullanilabilir } from '../../bicim.js';
+// Özet bölümünde kredi kartı özet kartının /kartlar bağlantısı ve ekstre bilgisi için eklemeler.
+import { Link } from 'react-router';
+import { kullanilabilir, tarihBicimle } from '../../bicim.js';
 import { Kutu } from '../../bilesenler/ortak.jsx';
+import { kalanOdemeTutarlari, sonOdemeDurumMetni } from '../../ekstre.js';
 import { MASKE, gizliBicimle, gizliDegistir, useGizli } from '../../gizli.js';
 import { kurusuBicimle } from '../../para.js';
 
@@ -55,10 +58,14 @@ export function VadesizBakiye({ hesap }) {
 }
 
 // Kredi kartının borcu ve kalan limiti.
-export function KrediOzeti({ hesap }) {
+// Son ekstre varsa son ödeme tarihi ile kalan asgari tutar gösterilir; yol verilirse kart tıklanabilir olur.
+export function KrediOzeti({ hesap, ekstre = null, simdi, yol = null }) {
   const gizli = useGizli();
-  return (
-    <Kutu>
+  const sonEkstre = ekstre?.ekstreler?.[0] ?? null;
+  const { asgariKalan } = sonEkstre ? kalanOdemeTutarlari(ekstre) : { asgariKalan: 0 };
+
+  const icerik = (
+    <Kutu className={yol ? 'transition-shadow hover:ring-2 hover:ring-teal-600/30' : ''}>
       <div className="flex items-baseline justify-between gap-3">
         <p className="font-semibold">{hesap.ad}</p>
         <p className="font-baslik text-2xl font-semibold tabular-nums">{gizliBicimle(gizli, kurusuBicimle(0 - hesap.bakiye_kurus)) /* sıfır borçta "-0" yazılmasın */}</p>
@@ -68,6 +75,36 @@ export function KrediOzeti({ hesap }) {
         Kullanılabilir limit: <span className="font-semibold tabular-nums">{gizliBicimle(gizli, kurusuBicimle(kullanilabilir(hesap)))}</span>
         <span className="text-slate-600 dark:text-slate-400"> / {kurusuBicimle(-hesap.alt_sinir_kurus)}</span>
       </p>
+      {sonEkstre && (
+        <div className="mt-3 space-y-1 border-t border-slate-200 pt-3 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+          <div className="flex items-center justify-between gap-2">
+            <span>Son ödeme</span>
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              {tarihBicimle(sonEkstre.son_odeme)}
+              {sonEkstre.durum !== 'ODENDI' && ` (${sonOdemeDurumMetni(sonEkstre.son_odeme, simdi)})`}
+            </span>
+          </div>
+          {asgariKalan > 0 && (
+            <div className="flex items-center justify-between gap-2">
+              <span>Kalan asgari</span>
+              <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                {gizliBicimle(gizli, kurusuBicimle(asgariKalan))}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
     </Kutu>
   );
+
+  if (yol) {
+    return (
+      // Kartın tamamı bağlantı olduğundan nereye gittiği ekran okuyucuya ayrıca söylenir; tutarlar da okunmaya devam eder.
+      <Link to={yol} className="block rounded-3xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
+        {icerik}
+        <span className="sr-only">Ekstre ve kart ayrıntılarına git</span>
+      </Link>
+    );
+  }
+  return icerik;
 }

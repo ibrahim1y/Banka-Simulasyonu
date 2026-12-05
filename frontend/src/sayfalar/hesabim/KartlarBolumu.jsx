@@ -5,9 +5,12 @@ import BolumBasligi from './BolumBasligi.jsx';
 import { KrediOzeti } from './Hesaplarim.jsx';
 import { BorcOde } from './IslemFormlari.jsx';
 import Kartlarim from './Kartlarim.jsx';
+// Kredi kartı ekstresi ve taksit bileşeni Kartlar bölümüne eklendi.
+import KrediKartiEkstresi from './KrediKartiEkstresi.jsx';
 
 export default function KartlarBolumu() {
-  const { ben, yenile } = useOutletContext();
+  // Ekstre verisi Hesabım bağlamından alınır.
+  const { ben, ekstre, yenile } = useOutletContext();
   const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
 
   return (
@@ -18,6 +21,9 @@ export default function KartlarBolumu() {
         okunmamis={ben.okunmamis_bildirim}
         yenile={yenile}
       />
+
+      {/* Kredi kartı ekstresi, asgari ödeme ve taksitler Kartlar bölümünün en üstünde gösterilir. */}
+      {kredi && <KrediKartiEkstresi ekstre={ekstre} simdi={ben.simdi} yenile={yenile} />}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <div className="min-w-0">

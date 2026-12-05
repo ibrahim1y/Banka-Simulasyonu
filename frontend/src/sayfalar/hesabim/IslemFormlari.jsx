@@ -9,6 +9,12 @@ import { gizliBicimle, useGizli } from '../../gizli.js';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
 // Havale alıcı alanında "@takmaad" algılama ve doğrulama yardımcıları.
 import { aliciTakmaAdi, takmaAdGecerliMi } from '../../takmaAd.js';
+// Kartla ödeme formunda aylık taksit önizlemesi hesaplamak için kullanılır.
+import { aylikTaksitOnizleme } from '../../ekstre.js';
+
+// Ekstre yanıtı henüz gelmemişse kullanılacak varsayılan taksit seçenekleri ve alt sınırı.
+const VARSAYILAN_TAKSIT_SECENEKLERI = [2, 3, 6, 9];
+const VARSAYILAN_TAKSIT_EN_AZ = 50000;
 
 const SEKMELER = [
   { kod: 'havale', ad: 'Para gönder' },
@@ -268,7 +274,8 @@ function ParaGonder({ ben, yenile, bekleyenler = [] }) {
   );
 }
 
-function KartlaOde({ ben, yenile }) {
+// Kredi veya sanal kartla alt sınırın üzerindeki harcamalarda taksit seçimi desteklenir.
+function KartlaOde({ ben, yenile, ekstre = null }) {
   // Silinmiş (BLOKE) sanal kartlar seçim listesinden gizlenir; aktif sanal kart seçilebilir.
   const kartlar = ben.kartlar.filter((k) => (k.durum === 'AKTIF' || k.durum === 'BLOKE') && !(k.tur === 'SANAL' && k.durum === 'BLOKE'));
   const [kartId, setKartId] = useState(kartlar[0]?.id ?? '');
@@ -277,6 +284,8 @@ function KartlaOde({ ben, yenile }) {
   const [isYerleri, setIsYerleri] = useState({});
   const [isYeriId, setIsYeriId] = useState('');
   const [tutar, setTutar] = useState('');
+  // Seçili taksit sayısı (1 = peşin).
+  const [taksit, setTaksit] = useState(1);
   const { bekliyor, sonuc, hata, setHata, gonder } = useGonderim(yenile);
 
   // Seçilen kategorinin iş yerleri bir kez yüklenir ve saklanır.
@@ -297,14 +306,32 @@ function KartlaOde({ ben, yenile }) {
 
   const liste = isYerleri[kategori] ?? [];
   const seciliYer = liste.some((y) => String(y.id) === String(isYeriId)) ? isYeriId : (liste[0]?.id ?? '');
+  // Kredi veya sanal kart seçili ve tutar alt sınıra ulaşıyorsa taksit seçenekleri açılır.
+  const seciliKart = kartlar.find((k) => String(k.id) === String(seciliKartId));
+  const taksitSecenekleri = ekstre?.taksit_secenekleri ?? VARSAYILAN_TAKSIT_SECENEKLERI;
+  const taksitEnAzKurus = ekstre?.taksit_en_az_kurus ?? VARSAYILAN_TAKSIT_EN_AZ;
+  const girilenKurus = tutariKurusaCevir(tutar);
+  const taksitUygun = Boolean(
+    seciliKart && (seciliKart.tur === 'KREDI' || seciliKart.tur === 'SANAL') && girilenKurus !== null && girilenKurus >= taksitEnAzKurus,
+  );
+  const seciliTaksit = taksitUygun && (taksit === 1 || taksitSecenekleri.includes(taksit)) ? taksit : 1;
 
   const odemeyiBaslat = async (e) => {
     e.preventDefault();
     const kurus = tutariKurusaCevir(tutar);
     if (kurus === null) return setHata('Geçerli bir tutar girin (ör. 250 veya 250,50).');
     if (!seciliYer) return setHata('Bir iş yeri seçin.');
-    if (await gonder('/api/ben/kart-harcama', { kart_id: Number(seciliKartId), is_yeri_id: Number(seciliYer), tutar_kurus: kurus })) {
+    // Koşul sağlanıyorsa seçilen taksit sayısı, aksi halde peşin (1) gönderilir.
+    if (
+      await gonder('/api/ben/kart-harcama', {
+        kart_id: Number(seciliKartId),
+        is_yeri_id: Number(seciliYer),
+        tutar_kurus: kurus,
+        taksit: taksitUygun ? seciliTaksit : 1,
+      })
+    ) {
       setTutar('');
+      setTaksit(1);
     }
   };
 
@@ -343,6 +370,26 @@ function KartlaOde({ ben, yenile }) {
         </Alan>
       </div>
       <TutarAlani deger={tutar} setDeger={setTutar} />
+      {/* Taksite uygun kart ve tutarda aylık tutar önizlemeli taksit seçimi gösterilir. */}
+      {taksitUygun && (
+        <Alan etiket="Taksit">
+          <select value={seciliTaksit} onChange={(e) => setTaksit(Number(e.target.value))} className={girdiSinifi}>
+            <option value={1}>Peşin ({kurusuBicimle(girilenKurus)})</option>
+            {taksitSecenekleri.map((n) => {
+              const onizleme = aylikTaksitOnizleme(girilenKurus, n);
+              // Kalan kuruşlar ilk taksite eklendiğinde toplam doğru okunsun diye ilk taksit ayrı yazılır.
+              const metin = onizleme.farkliIlk
+                ? `${n} taksit (ilk ${kurusuBicimle(onizleme.ilkTaksit)}, sonra ${n - 1} × ${kurusuBicimle(onizleme.digerTaksit)})`
+                : `${n} taksit (${n} × ${kurusuBicimle(onizleme.digerTaksit)})`;
+              return (
+                <option key={n} value={n}>
+                  {metin}
+                </option>
+              );
+            })}
+          </select>
+        </Alan>
+      )}
       {hata && <HataKutusu mesaj={hata} />}
       <SonucKutusu sonuc={sonuc} />
       <button type="submit" disabled={bekliyor} className={birincilDugme}>
@@ -398,7 +445,8 @@ export function BorcOde({ ben, yenile }) {
 
 // Müşterinin yapabileceği işlemler. Her işlem bankanın kurallarından geçer; sonucu formun altında gösterilir.
 // Seçili sekmeyi sayfa tutar; üstteki hızlı işlem düğmeleri de onu değiştirir.
-export default function IslemFormlari({ ben, yenile, sekme, setSekme, bekleyenler }) {
+// Ekstre taksit ayarları KartlaOde alt bileşenine iletilir.
+export default function IslemFormlari({ ben, yenile, sekme, setSekme, bekleyenler, ekstre = null }) {
   return (
     <Kutu baslik="İşlem yap">
       <div role="tablist" className="mb-5 flex flex-wrap gap-1 rounded-3xl bg-slate-100 p-1 dark:bg-slate-800">
@@ -418,7 +466,7 @@ export default function IslemFormlari({ ben, yenile, sekme, setSekme, bekleyenle
         ))}
       </div>
       {sekme === 'havale' && <ParaGonder ben={ben} yenile={yenile} bekleyenler={bekleyenler} />}
-      {sekme === 'kart' && <KartlaOde ben={ben} yenile={yenile} />}
+      {sekme === 'kart' && <KartlaOde ben={ben} yenile={yenile} ekstre={ekstre} />}
       {sekme === 'borc' && <BorcOde ben={ben} yenile={yenile} />}
     </Kutu>
   );

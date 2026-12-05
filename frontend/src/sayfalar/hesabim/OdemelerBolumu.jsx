@@ -11,7 +11,8 @@ import ParaIste from './ParaIste.jsx';
 const GECERLI_SEKMELER = ['havale', 'kart', 'borc'];
 
 export default function OdemelerBolumu() {
-  const { ben, istekler, talimatlar, bekleyenIslemler, yenile } = useOutletContext();
+  // Taksit seçenekleri ve alt sınırı için ekstre verisi bağlamdan alınır.
+  const { ben, istekler, talimatlar, bekleyenIslemler, ekstre, yenile } = useOutletContext();
   const [aramaParametreleri, setAramaParametreleri] = useSearchParams();
   const urlSekme = aramaParametreleri.get('sekme');
   const [yerelSekme, setYerelSekme] = useState('havale');
@@ -37,7 +38,8 @@ export default function OdemelerBolumu() {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-6">
-          <IslemFormlari ben={ben} yenile={yenile} sekme={sekme} setSekme={sekmeDegistir} bekleyenler={bekleyenIslemler} />
+          {/* Ekstre taksit ayarları işlem formuna iletilir. */}
+          <IslemFormlari ben={ben} yenile={yenile} sekme={sekme} setSekme={sekmeDegistir} bekleyenler={bekleyenIslemler} ekstre={ekstre} />
           <ParaIste ben={ben} istekler={istekler} yenile={yenile} />
           <DuzenliOdemeler ben={ben} talimatlar={talimatlar} yenile={yenile} />
         </div>

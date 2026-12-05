@@ -11,13 +11,14 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 7
+SEMA_SURUMU = 8
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
 # Sürüm 6 yalnızca bekleyen_islemler tablosunu ekler; sürüm 5 dosyaları yükseltilebilir.
 # Sürüm 7 işlem türlerine döviz alış ve satışını ekler; CHECK kısıtı değiştiği için eski dosyalar
 # yükseltilemez, temel veritabanı yeniden üretilmelidir.
+# Sürüm 8 işlem türlerine kredi kartı faizi ve vergisini ekler; eski dosyalar yükseltilemez.
 YUKSELTILEBILIR_SURUMLER = ()
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
@@ -35,7 +36,9 @@ ISLEM_TURLERI = ("ACILIS", "MAAS", "KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "
                  # Vadeli hesaba para koyma ve çekme, faiz ödemesi ve faizden kesilen stopaj.
                  "VADELI", "FAIZ", "STOPAJ",
                  # Döviz ve altın alış-satışının TL ayağı.
-                 "DOVIZ_ALIS", "DOVIZ_SATIS")
+                 "DOVIZ_ALIS", "DOVIZ_SATIS",
+                 # Kredi kartının ödenmeyen borcuna işlenen faiz ve faizin vergisi.
+                 "KART_FAIZI", "KART_VERGISI")
 # Müşterinin tutabileceği döviz ve kıymetli maden birimleri. XAU gram altındır.
 DOVIZ_BIRIMLERI = ("USD", "EUR", "XAU")
 # Vadeli hesabın durumları. BOZULDU, vadesinden önce kapatılan ve faiz almayan hesaptır.
@@ -356,6 +359,39 @@ CREATE TABLE IF NOT EXISTS doviz_islemleri (
     zaman INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS doviz_islemleri_musteri ON doviz_islemleri(musteri_id, zaman);
+
+-- Kredi kartı hesap kesimleri. Dönem borcu, kesim anındaki borçtan henüz faturalanmamış taksitler düşülerek
+-- bulunur. faiz ve vergi, bu kesimde önceki ekstrenin ödenmeyen kısmı için karta yazılan tutarlardır.
+CREATE TABLE IF NOT EXISTS ekstreler (
+    id INTEGER PRIMARY KEY,
+    hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    kesim INTEGER NOT NULL,
+    son_odeme INTEGER NOT NULL,
+    donem_borcu_kurus INTEGER NOT NULL CHECK (donem_borcu_kurus >= 0),
+    asgari_kurus INTEGER NOT NULL CHECK (asgari_kurus >= 0),
+    gelecek_taksit_kurus INTEGER NOT NULL CHECK (gelecek_taksit_kurus >= 0),
+    faiz_kurus INTEGER NOT NULL CHECK (faiz_kurus >= 0),
+    vergi_kurus INTEGER NOT NULL CHECK (vergi_kurus >= 0),
+    UNIQUE (hesap_id, kesim)
+);
+CREATE INDEX IF NOT EXISTS ekstreler_son_odeme ON ekstreler(son_odeme);
+
+-- Taksitli kart harcamaları. Tutarın tamamı harcama anında limitten düşer; her hesap kesiminde bir taksit
+-- faturalanır.
+CREATE TABLE IF NOT EXISTS taksitler (
+    islem_id INTEGER PRIMARY KEY REFERENCES islemler(id),
+    hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    taksit_sayisi INTEGER NOT NULL CHECK (taksit_sayisi BETWEEN 2 AND 12),
+    tutar_kurus INTEGER NOT NULL CHECK (tutar_kurus > 0),
+    faturalanan INTEGER NOT NULL DEFAULT 0 CHECK (faturalanan BETWEEN 0 AND taksit_sayisi),
+    -- Kart borcu faturalanmış borçtan fazla ödendiğinde fazlası henüz faturalanmamış taksitlere sayılır.
+    -- Bu tutar taksitin son taksitlerini önceden kapatır; hepsi kapanınca taksit tamamlanmış sayılır.
+    erken_odenen_kurus INTEGER NOT NULL DEFAULT 0 CHECK (erken_odenen_kurus >= 0),
+    zaman INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS taksitler_hesap ON taksitler(hesap_id);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

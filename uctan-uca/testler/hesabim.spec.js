@@ -162,3 +162,26 @@ test('bölümler arasında gezinilir, giriş geçmişi ve döviz alışı çalı
   await expect(kutu(page, 'Varlıklarım')).toContainText('10,00 dolar');
   await expect(kutu(page, 'Son döviz işlemleri')).toContainText('10,00 dolar');
 });
+
+// Kredi kartıyla taksitli harcama yapılıp Kartlar bölümünde ekstre boş durumu ve taksit listesi doğrulanır.
+test('kredi kartıyla taksitli harcama yapılır ve Kartlar bölümünde görünür', async ({ page }) => {
+  await musteriOlustur(page);
+  await bolumeGit(page, 'Ödemeler');
+  const form = kutu(page, 'İşlem yap');
+  await form.getByRole('tab', { name: 'Kartla öde' }).click();
+  await expect(form.getByLabel('İş yeri')).toBeEnabled();
+  const kart = form.getByLabel('Kart');
+  await kart.selectOption({ value: await kart.locator('option', { hasText: 'Kredi kartı' }).getAttribute('value') });
+  await form.getByLabel('Tutar (TL)').fill('1200');
+  await expect(form.getByLabel('Taksit')).toBeVisible();
+  await form.getByLabel('Taksit').selectOption('3');
+  await form.getByRole('button', { name: 'Öde', exact: true }).click();
+  await expect(form.getByRole('status')).toContainText('İşlem onaylandı.');
+
+  await bolumeGit(page, 'Kartlar');
+  const ekstreKutu = kutu(page, 'Kredi kartı ekstresi');
+  await expect(ekstreKutu).toContainText('İlk hesap kesimi');
+  await expect(ekstreKutu).toContainText(/\/3 taksit/);
+  await expect(ekstreKutu).toContainText('₺1.200,00');
+  await expect(ekstreKutu).toContainText('₺400,00');
+});

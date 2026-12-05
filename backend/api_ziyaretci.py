@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 import doviz
+import ekstre
 import koruma
 import sorgular
 from api_panel import okuma_db, simulasyon
@@ -33,6 +34,8 @@ class KartHarcamaIstegi(BaseModel):
     kart_id: int
     is_yeri_id: int
     tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    # 1 peşin demektir; diğer seçenekleri servis denetler.
+    taksit: int = Field(default=1, ge=1, le=12)
 
 
 class KrediKartiOdemeIstegi(BaseModel):
@@ -225,7 +228,16 @@ def post_havale(istek: HavaleIstegi, m: int = Depends(musteri), s: ZiyaretciServ
 
 @router.post("/ben/kart-harcama")
 def post_kart_harcamasi(istek: KartHarcamaIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
-    return _sonuc(_calistir(s.kart_harcamasi, m, istek.kart_id, istek.is_yeri_id, istek.tutar_kurus))
+    return _sonuc(_calistir(s.kart_harcamasi, m, istek.kart_id, istek.is_yeri_id, istek.tutar_kurus, istek.taksit))
+
+
+# Kredi kartı ekstreleri, bu dönemki harcamalar, taksitler ve faiz oranları.
+@router.get("/ben/ekstre")
+def get_ekstre(db=Depends(okuma_db), m: int = Depends(musteri)):
+    ozet = ekstre.ekstre_ozeti(db, m, sorgular.simulasyon_zamani(db))
+    if ozet is None:
+        raise HTTPException(404, "Kredi kartı hesabı yok")
+    return ozet
 
 
 @router.post("/ben/kredi-karti-odeme")

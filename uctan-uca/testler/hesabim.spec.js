@@ -70,10 +70,17 @@ test('geçersiz tutar sunucuya gönderilmeden uyarılır', async ({ page }) => {
 test('kapatılan kartla ödeme reddedilir, açılınca onaylanır', async ({ page }) => {
   await musteriOlustur(page);
   // Kart kapatma/açma Kartlar bölümünde, kartla ödeme Ödemeler bölümünde yapılır.
+  // Yeni kartlar akışında banka kartı seçilip Kart ayarları alt ekranından onay penceresiyle kapatılır.
   await bolumeGit(page, 'Kartlar');
-  const kartlar = kutu(page, 'Kartlarım');
-  await kartlar.getByRole('button', { name: 'Kartı kapat' }).first().click();
-  await expect(kartlar.getByText('Kullanıma kapalı')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Kart türleri' }).getByRole('link', { name: 'Banka kartları', exact: true }).click();
+  await kutu(page, 'Banka kartları').getByRole('link').first().click();
+  await page.getByRole('link', { name: /Kart ayarları/ }).click();
+  await page.getByRole('button', { name: 'Kartı kapat', exact: true }).click();
+  const kapatPenceresi = page.getByRole('alertdialog', { name: 'Kartı kullanıma kapat' });
+  await expect(kapatPenceresi).toBeVisible();
+  await kapatPenceresi.getByRole('button', { name: 'Kartı kapat', exact: true }).click();
+  await expect(kapatPenceresi).toHaveCount(0);
+  await expect(page.getByText('Kullanıma kapalı').first()).toBeVisible();
 
   await bolumeGit(page, 'Ödemeler');
   const form = kutu(page, 'İşlem yap');
@@ -84,8 +91,11 @@ test('kapatılan kartla ödeme reddedilir, açılınca onaylanır', async ({ pag
   await expect(form.getByRole('status')).toContainText('Kart kullanıma kapalı');
 
   await bolumeGit(page, 'Kartlar');
-  await kartlar.getByRole('button', { name: 'Kartı aç' }).click();
-  await expect(kartlar.getByText('Kullanıma kapalı')).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'Kart türleri' }).getByRole('link', { name: 'Banka kartları', exact: true }).click();
+  await kutu(page, 'Banka kartları').getByRole('link').first().click();
+  await page.getByRole('link', { name: /Kart ayarları/ }).click();
+  await page.getByRole('button', { name: 'Kartı aç', exact: true }).click();
+  await expect(page.getByText('Kullanıma kapalı')).toHaveCount(0);
 
   await bolumeGit(page, 'Ödemeler');
   await form.getByRole('tab', { name: 'Kartla öde' }).click();
@@ -133,7 +143,10 @@ test('kredi kartı borcu oluşur ve ödenir', async ({ page }) => {
   await expect(sonuc).toContainText('₺0,00');
 
   await page.getByRole('link', { name: 'Kartlara dön', exact: true }).first().click();
-  await expect(kutu(page, 'Kart borcu öde')).toContainText('Ödenecek borcunuz yok.');
+  // Ödeme sonrası Kartlara dön bağlantısı /kartlar/kredi ekranına gider.
+  await expect(page).toHaveURL(/\/kartlar\/kredi$/);
+  await expect(page.getByText('₺0,00').first()).toBeVisible();
+  await bolumeGit(page, 'Özet');
   await expect(page.getByText('₺24.600,00').first()).toBeVisible();
 });
 
@@ -150,7 +163,10 @@ test('kart borcu ödemede bakiyeyi aşan tutar uyarılır ve Onayla pasif kalır
   await form.getByRole('button', { name: 'Öde', exact: true }).click();
   await expect(form.getByRole('status')).toContainText('İşlem onaylandı.');
 
+  // Kredi kartı ayrıntısından Ekstre ve taksitler alt ekranına geçilir.
   await bolumeGit(page, 'Kartlar');
+  await kutu(page, 'Kredi kartları').getByRole('link').first().click();
+  await page.getByRole('link', { name: /Ekstre ve taksitler/ }).click();
   await kutu(page, 'Kredi kartı ekstresi').getByRole('button', { name: /Tüm borcu öde/ }).click();
   await expect(page).toHaveURL(/\/kartlar\/borc-ode/);
   await expect(page.getByRole('heading', { name: 'Kart borcu ödeme', level: 1 })).toBeVisible();
@@ -219,7 +235,10 @@ test('kredi kartıyla taksitli harcama yapılır ve Kartlar bölümünde görün
   await form.getByRole('button', { name: 'Öde', exact: true }).click();
   await expect(form.getByRole('status')).toContainText('İşlem onaylandı.');
 
+  // Kredi kartı ayrıntısından Ekstre ve taksitler alt ekranı açılır.
   await bolumeGit(page, 'Kartlar');
+  await kutu(page, 'Kredi kartları').getByRole('link').first().click();
+  await page.getByRole('link', { name: /Ekstre ve taksitler/ }).click();
   const ekstreKutu = kutu(page, 'Kredi kartı ekstresi');
   await expect(ekstreKutu).toContainText('İlk hesap kesimi');
   await expect(ekstreKutu).toContainText(/\/3 taksit/);
@@ -284,33 +303,130 @@ test('geliri olmayan boş müşteride kredi ön değerlendirmesi uygun değil d�
 });
 
 // Sanal kart silme onay penceresinde Vazgeç ve Escape ile işlemin iptal edildiği sınanır.
+// Sanal kart oluşturma Kredi kartları ekranında, silme işlemi sanal kartın Kart ayarları alt ekranındadır.
 test('sanal kart silme onay penceresi Vazgeç ve Escape ile kapanır, kart silinmez', async ({ page }) => {
   await musteriOlustur(page);
   await bolumeGit(page, 'Kartlar');
-  const kartlar = kutu(page, 'Kartlarım');
-  await kartlar.getByRole('button', { name: 'Sanal kart oluştur', exact: true }).click();
-  await expect(kartlar.getByText('Yalnızca internet')).toBeVisible();
+  const sanalKutu = kutu(page, 'Sanal kartlar');
+  await sanalKutu.getByRole('button', { name: 'Sanal kart oluştur', exact: true }).click();
+  await expect(sanalKutu.getByText('Yalnızca internet')).toBeVisible();
+
+  await sanalKutu.getByRole('link').first().click();
+  await page.getByRole('link', { name: /Kart ayarları/ }).click();
 
   let silIstegi = false;
   page.on('request', (istek) => {
     if (istek.url().includes('/sanal-kart/') && istek.url().endsWith('/sil')) silIstegi = true;
   });
 
-  const silDugmesi = kartlar.getByRole('button', { name: 'Sil', exact: true });
+  const silDugmesi = page.getByRole('button', { name: 'Kartı sil', exact: true });
   await silDugmesi.click();
   const pencere = page.getByRole('alertdialog', { name: 'Sanal kartı sil' });
   await expect(pencere).toBeVisible();
   await expect(pencere.getByRole('button', { name: 'Vazgeç', exact: true })).toBeFocused();
   await pencere.getByRole('button', { name: 'Vazgeç', exact: true }).click();
   await expect(pencere).toHaveCount(0);
-  await expect(kartlar.getByText('Yalnızca internet')).toBeVisible();
   await expect(silDugmesi).toBeFocused();
 
   await silDugmesi.click();
   await expect(pencere).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(pencere).toHaveCount(0);
-  await expect(kartlar.getByText('Yalnızca internet')).toBeVisible();
   await expect(silDugmesi).toBeFocused();
   expect(silIstegi).toBe(false);
+});
+
+// Banka ve kredi kartlarının ayrı ekranlarda listelendiği sınanır.
+test('banka ve kredi kartları ayrı ekranlarda listelenir', async ({ page }) => {
+  await musteriOlustur(page);
+  await bolumeGit(page, 'Kartlar');
+  await expect(page).toHaveURL(/\/kartlar\/kredi$/);
+  await expect(kutu(page, 'Kredi kartları')).toBeVisible();
+  await expect(kutu(page, 'Banka kartları')).toHaveCount(0);
+
+  await page.getByRole('navigation', { name: 'Kart türleri' }).getByRole('link', { name: 'Banka kartları', exact: true }).click();
+  await expect(page).toHaveURL(/\/kartlar\/banka$/);
+  await expect(kutu(page, 'Banka kartları')).toBeVisible();
+  await expect(kutu(page, 'Kredi kartları')).toHaveCount(0);
+});
+
+// Kart ayrıntısında işlem menüsü, hareketler alt ekranı ve kart ayarları (internet izni, günlük limit) sınanır.
+test('kart ayrıntısında menü görünür, hareketler ve ayarlar alt ekranları açılır', async ({ page }) => {
+  await musteriOlustur(page);
+  await bolumeGit(page, 'Kartlar');
+  await kutu(page, 'Kredi kartları').getByRole('link').first().click();
+  await expect(page).toHaveURL(/\/kartlar\/\d+$/);
+
+  const menu = page.getByRole('navigation', { name: 'Kart işlemleri' });
+  await expect(menu.getByRole('link', { name: /Kart hareketleri/ })).toBeVisible();
+  await expect(menu.getByRole('link', { name: /Ekstre ve taksitler/ })).toBeVisible();
+  await expect(menu.getByRole('link', { name: /Borç öde/ })).toBeVisible();
+  await expect(menu.getByRole('link', { name: /Limit işlemleri/ })).toBeVisible();
+  await expect(menu.getByRole('link', { name: /Kart ayarları/ })).toBeVisible();
+
+  await menu.getByRole('link', { name: /Kart hareketleri/ }).click();
+  await expect(page).toHaveURL(/\/kartlar\/\d+\/hareketler$/);
+  await expect(page.getByRole('heading', { name: 'Kart hareketleri', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: /Karta dön/ }).click();
+
+  await page.getByRole('link', { name: /Kart ayarları/ }).click();
+  await expect(page).toHaveURL(/\/kartlar\/\d+\/ayarlar$/);
+  const internetAnahtari = page.getByRole('switch', { name: 'İnternet alışverişi' });
+  const ilkDurum = await internetAnahtari.getAttribute('aria-checked');
+  await internetAnahtari.click();
+  await expect(internetAnahtari).toHaveAttribute('aria-checked', ilkDurum === 'true' ? 'false' : 'true');
+
+  await page.getByRole('button', { name: 'Değiştir', exact: true }).click();
+  await page.getByLabel('Yeni günlük limit (TL)').fill('2500');
+  await page.getByRole('button', { name: 'Kaydet', exact: true }).click();
+  await expect(page.getByText('₺2.500,00')).toBeVisible();
+});
+
+// Boş müşteride limit azaltma talebinin onaylandığı, artış talebinin gelir olmadığı için uygun değil döndüğü sınanır.
+test('boş müşteride limit azaltma onaylanır, artış talebi uygun değil döner', async ({ page }) => {
+  await musteriOlustur(page);
+  await bolumeGit(page, 'Kartlar');
+  await kutu(page, 'Kredi kartları').getByRole('link').first().click();
+  await page.getByRole('link', { name: /Limit işlemleri/ }).click();
+  await expect(page).toHaveURL(/\/kartlar\/\d+\/limit$/);
+  await expect(page.getByRole('heading', { name: 'Limit işlemleri', level: 1 })).toBeVisible();
+
+  const talepKutusu = kutu(page, 'Limit değişikliği talebi');
+  await talepKutusu.getByLabel('Yeni limit (TL)').fill('1000');
+  await expect(talepKutusu.getByText('Limit azaltma', { exact: true })).toBeVisible();
+  await talepKutusu.getByRole('button', { name: 'Talep gönder', exact: true }).click();
+
+  const onayPenceresi = page.getByRole('dialog', { name: 'Limit talebini onayla' });
+  await expect(onayPenceresi).toBeVisible();
+  await onayPenceresi.getByRole('button', { name: 'Onayla', exact: true }).click();
+  await expect(onayPenceresi).toHaveCount(0);
+  await expect(kutu(page, 'Limit özeti')).toContainText('₺1.000,00');
+  await expect(kutu(page, 'Talep geçmişi')).toContainText('Onaylandı');
+
+  await talepKutusu.getByLabel('Yeni limit (TL)').fill('15000');
+  await expect(talepKutusu.getByText('Uygun değil', { exact: true })).toBeVisible();
+  await expect(talepKutusu).toContainText(/gelir/i);
+});
+
+// Ekstre ekranında Ekstre geçmişi tablosunun olmadığı ve son kart hareketlerinin gösterildiği sınanır.
+test('ekstre ekranında Ekstre geçmişi yok, son kart hareketleri var', async ({ page }) => {
+  await musteriOlustur(page);
+  await bolumeGit(page, 'Ödemeler');
+  const form = kutu(page, 'İşlem yap');
+  await form.getByRole('tab', { name: 'Kartla öde' }).click();
+  await expect(form.getByLabel('İş yeri')).toBeEnabled();
+  const kart = form.getByLabel('Kart');
+  await kart.selectOption({ value: await kart.locator('option', { hasText: 'Kredi kartı' }).getAttribute('value') });
+  await form.getByLabel('Tutar (TL)').fill('120');
+  await form.getByRole('button', { name: 'Öde', exact: true }).click();
+  await expect(form.getByRole('status')).toContainText('İşlem onaylandı.');
+
+  await bolumeGit(page, 'Kartlar');
+  await kutu(page, 'Kredi kartları').getByRole('link').first().click();
+  await page.getByRole('link', { name: /Ekstre ve taksitler/ }).click();
+  const ekstreKutu = kutu(page, 'Kredi kartı ekstresi');
+  await expect(ekstreKutu.getByText('Ekstre geçmişi')).toHaveCount(0);
+  await expect(ekstreKutu.getByText('Son kart hareketleri')).toBeVisible();
+  await expect(ekstreKutu.getByRole('link', { name: 'Tüm kart hareketleri' })).toBeVisible();
+  await expect(ekstreKutu).toContainText('₺120,00');
 });

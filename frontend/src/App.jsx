@@ -9,6 +9,13 @@ import HesaplarBolumu from './sayfalar/hesabim/HesaplarBolumu.jsx';
 import KartlarBolumu from './sayfalar/hesabim/KartlarBolumu.jsx';
 // Kart borcu ödeme sayfası iç içe rota için içe aktarılır.
 import KartBorcuOdeme from './sayfalar/hesabim/KartBorcuOdeme.jsx';
+// Kartlar bölümü liste, ayrıntı, hareket, ekstre, limit ve ayar alt ekranları içe aktarılır.
+import KartListesi from './sayfalar/hesabim/KartListesi.jsx';
+import KartAyrintisi from './sayfalar/hesabim/KartAyrintisi.jsx';
+import KartHareketleri from './sayfalar/hesabim/KartHareketleri.jsx';
+import KartEkstreSayfasi from './sayfalar/hesabim/KartEkstreSayfasi.jsx';
+import KartLimitIslemleri from './sayfalar/hesabim/KartLimitIslemleri.jsx';
+import KartAyarlari from './sayfalar/hesabim/KartAyarlari.jsx';
 import OdemelerBolumu from './sayfalar/hesabim/OdemelerBolumu.jsx';
 import BirikimBolumu from './sayfalar/hesabim/BirikimBolumu.jsx';
 // Kredi notu ve ihtiyaç kredisi bölümü içe aktarılır.
@@ -34,7 +41,8 @@ const BAGLANTILAR = [
 // Üst menüdeki Hesabım bağlantısının etkin görüneceği alt adresler.
 // Krediler alt adresi Hesabım kapsamına eklendi.
 // Kart borcu ödeme adresi üst menüdeki Hesabım kapsamına eklendi.
-const HESABIM_ALT_ADRESLERI = ['/', '/hesaplar', '/kartlar', '/kartlar/borc-ode', '/odemeler', '/birikim', '/krediler', '/doviz', '/guvenlik'];
+// Kartlar alt yolları üst menüde Hesabım kapsamına eklendi.
+const HESABIM_ALT_ADRESLERI = ['/', '/hesaplar', '/kartlar', '/kartlar/kredi', '/kartlar/banka', '/kartlar/borc-ode', '/odemeler', '/birikim', '/krediler', '/doviz', '/guvenlik'];
 
 const baglantiSinifi = ({ isActive }) =>
   `rounded-full px-3 py-2.5 text-sm transition-colors sm:px-5 ${
@@ -68,7 +76,8 @@ function Yerlesim() {
   // Hesabım alt adreslerinin tümünde üst menüdeki Hesabım bağlantısı etkin gösterilir.
   const { pathname } = useLocation();
   const genis = pathname === '/yatirim';
-  const hesabimEtkin = HESABIM_ALT_ADRESLERI.includes(pathname);
+  // Tüm /kartlar/* alt adreslerinde üst menüdeki Hesabım bağlantısı etkin kalır.
+  const hesabimEtkin = HESABIM_ALT_ADRESLERI.includes(pathname) || pathname.startsWith('/kartlar/');
   return (
     <div className="flex min-h-screen flex-col">
       <SimulasyonBandi />
@@ -119,8 +128,17 @@ export default function App() {
           <Route index element={<OzetBolumu />} />
           <Route path="hesaplar" element={<HesaplarBolumu />} />
           <Route path="kartlar" element={<KartlarBolumu />} />
+          {/* Kredi kartları ve banka kartları ayrı liste ekranları. */}
+          <Route path="kartlar/kredi" element={<KartListesi tur="kredi" />} />
+          <Route path="kartlar/banka" element={<KartListesi tur="banka" />} />
           {/* Kredi kartı borcu ödeme sayfası rotası. */}
           <Route path="kartlar/borc-ode" element={<KartBorcuOdeme />} />
+          {/* Kart ayrıntısı ve alt ekran rotaları. */}
+          <Route path="kartlar/:kartId" element={<KartAyrintisi />} />
+          <Route path="kartlar/:kartId/hareketler" element={<KartHareketleri />} />
+          <Route path="kartlar/:kartId/ekstre" element={<KartEkstreSayfasi />} />
+          <Route path="kartlar/:kartId/limit" element={<KartLimitIslemleri />} />
+          <Route path="kartlar/:kartId/ayarlar" element={<KartAyarlari />} />
           <Route path="odemeler" element={<OdemelerBolumu />} />
           <Route path="birikim" element={<BirikimBolumu />} />
           {/* Kredi notu ve ihtiyaç kredisi rotası. */}

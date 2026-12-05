@@ -10,11 +10,14 @@ import { KrediOzeti, VadesizBakiye } from './Hesaplarim.jsx';
 import TakmaAdKarti from './TakmaAdKarti.jsx';
 
 export default function HesaplarBolumu() {
-  const { ben, hareketler, analiz, vadeli, dahaFazla, sonaGelindi, eskilerYukleniyor, yenile } = useOutletContext();
+  // KrediOzeti bağlantısı ve son ekstre bilgisi için ekstre bağlamdan alınır.
+  const { ben, hareketler, analiz, vadeli, ekstre, dahaFazla, sonaGelindi, eskilerYukleniyor, yenile } = useOutletContext();
   const gizli = useGizli();
 
   const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
   const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
+  const krediKarti = ben.kartlar.find((k) => k.tur === 'KREDI');
+  const krediKartiYolu = krediKarti ? `/kartlar/${krediKarti.id}` : '/kartlar/kredi';
   // İhtiyaç kredisi hesapları kalan borç olarak listelenmek üzere ayrılır.
   // Borcu kalmayan, kapanmış kredilerin hesapları listelenmez.
   const krediHesaplari = ben.hesaplar.filter((h) => h.tur === 'KREDI' && h.bakiye_kurus < 0);
@@ -42,7 +45,8 @@ export default function HesaplarBolumu() {
           />
         </div>
         <div className="min-w-0 space-y-5">
-          {kredi && <KrediOzeti hesap={kredi} />}
+          {/* Hesaplar bölümündeki KrediOzeti kartı yeni kart ayrıntı adresine bağlanır. */}
+          {kredi && <KrediOzeti hesap={kredi} ekstre={ekstre} simdi={ben.simdi} yol={krediKartiYolu} />}
           {/* Kredi hesapları da diğer hesaplar kutusunda kalan borç olarak gösterilir. */}
           {(ben.kumbara || acikVadeliler.length > 0 || krediHesaplari.length > 0) && (
             <Kutu baslik="Diğer hesaplarım">

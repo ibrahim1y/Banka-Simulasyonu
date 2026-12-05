@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 10
+SEMA_SURUMU = 11
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -21,7 +21,8 @@ SEMA_SURUMU = 10
 # Sürüm 8 işlem türlerine kredi kartı faizi ve vergisini ekler; eski dosyalar yükseltilemez.
 # Sürüm 9 yalnızca devralinan_musteriler tablosunu ekler; sürüm 8 dosyaları yükseltilebilir.
 # Sürüm 10 kredi hesap türünü ve kredi işlem türlerini ekler; eski dosyalar yükseltilemez.
-YUKSELTILEBILIR_SURUMLER = ()
+# Sürüm 11 yalnızca kart_limit_talepleri tablosunu ekler; sürüm 10 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (10,)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -455,6 +456,20 @@ CREATE TABLE IF NOT EXISTS kredi_basvurulari (
     kredi_id INTEGER REFERENCES krediler(id)
 );
 CREATE INDEX IF NOT EXISTS kredi_basvurulari_musteri ON kredi_basvurulari(musteri_id);
+
+-- Kredi kartı limit artırma ve azaltma talepleri. Onaylanan talepte yeni limit hesabın alt sınırına yazılır.
+CREATE TABLE IF NOT EXISTS kart_limit_talepleri (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    zaman INTEGER NOT NULL,
+    eski_limit_kurus INTEGER NOT NULL,
+    istenen_limit_kurus INTEGER NOT NULL,
+    karar TEXT NOT NULL CHECK (karar IN ('ONAY', 'KARSI_TEKLIF', 'RET')),
+    nedenler TEXT NOT NULL,
+    teklif_limit_kurus INTEGER,
+    yeni_limit_kurus INTEGER
+);
+CREATE INDEX IF NOT EXISTS kart_limit_talepleri_musteri ON kart_limit_talepleri(musteri_id);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

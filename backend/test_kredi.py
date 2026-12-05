@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 import deneme_ortami
 import api_ziyaretci
 import koruma
+import kart_limiti
 import kredi
 import main
 import ziyaretci
@@ -19,7 +20,11 @@ from uretici import DunyaAyarlari, dosyaya_yaz, gecmisi_uret
 
 AYAR = DunyaAyarlari(musteri_sayisi=40, gecmis_gun=95)
 TL = 100
-TABLOLAR = ("krediler", "kredi_taksitleri", "kredi_basvurulari", "bildirimler")
+TABLOLAR = ("krediler", "kredi_taksitleri", "kredi_basvurulari", "bildirimler",
+            # Kart limiti talepleri ve limitin yazıldığı hesaplar da yeniden oynatmada aynı olmalı.
+            "kart_limit_talepleri", "hesaplar",
+            # Limit değişince kısılan günlük kart limitleri.
+            "kartlar")
 
 
 class KrediTestleri(unittest.TestCase):
@@ -259,6 +264,72 @@ class KrediTestleri(unittest.TestCase):
         self.assertTrue(any("En fazla 2" in n for n in on["nedenler"]))
         panel = self.istemci.get(f"/api/panel/musteriler/{self.m}").json()
         self.assertEqual(panel["kredi_notu"]["skor"], self._al("/api/ben/kredi")["kredi_notu"]["skor"])
+
+    # ---------- kredi kartı limit talepleri ----------
+
+    def test_gelirsiz_musteri_limitini_azaltabilir_artiramaz(self):
+        self._musteri(hazir=False)
+        ozet = self._al("/api/ben/kredi-karti/limit")
+        self.assertFalse(ozet["artis_uygun"])
+        self.assertTrue(any("düzenli gelir" in n for n in ozet["nedenler"]))
+        limit = ozet["limit_kurus"]
+        artis = self._gonder("/api/ben/kredi-karti/limit/talep", {"yeni_limit_kurus": limit + 5_000 * TL}, 201)
+        self.assertEqual(artis["karar"], "RET")
+        azalt = self._gonder("/api/ben/kredi-karti/limit/talep", {"yeni_limit_kurus": limit - 5_000 * TL}, 201)
+        self.assertEqual((azalt["karar"], azalt["tur"]), ("ONAY", "AZALTMA"))
+        self.assertEqual(self._hesap("KREDI_KARTI")["alt_sinir_kurus"], -(limit - 5_000 * TL))
+        self.assertTrue(any("limitiniz" in b["mesaj"] for b in self._al("/api/ben/bildirimler")))
+        # Kredi kartlarının günlük limiti yeni kart limitini aşmaz.
+        enbuyuk = self.sim.db.execute("SELECT MAX(gunluk_limit_kurus) FROM kartlar WHERE hesap_id = ?",
+                                      (self._hesap("KREDI_KARTI")["id"],)).fetchone()[0]
+        self.assertLessEqual(enbuyuk, limit - 5_000 * TL)
+        self._gonder("/api/ben/kredi-karti/limit/talep", {"yeni_limit_kurus": 12_345 * TL + 50}, 422)
+        self._gonder("/api/ben/kredi-karti/limit/talep", {"yeni_limit_kurus": limit - 5_000 * TL}, 422)
+        self.assertEqual(len(self._al("/api/ben/kredi-karti/limit")["talepler"]), 2)
+        # Limit azaltma ve günlük limit kısıtı yeniden oynatmada aynı sonucu verir.
+        self._yeniden_ac()
+
+    def test_limit_borcun_altina_indirilemez(self):
+        self._musteri()
+        borc = self._al("/api/ben/kredi-karti/limit")["borc_kurus"]
+        if borc < 2_000 * TL:
+            self.skipTest("Müşterinin kart borcu az")
+        yeni = max((borc - 1_000 * TL) // (100 * TL) * (100 * TL), kart_limiti.LIMIT_EN_AZ_KURUS)
+        on = self._al(f"/api/ben/kredi-karti/limit/on-degerlendirme?yeni_limit_kurus={yeni}")
+        self.assertEqual(on["karar"], "RET")
+        self.assertIn("borcunuzun", on["nedenler"][0])
+
+    def test_limit_artisi_karsi_teklif_onay_ve_bekleme(self):
+        self._musteri()
+        ozet = self._al("/api/ben/kredi-karti/limit")
+        if not ozet["artis_uygun"]:
+            self.skipTest(f"Müşteriye artış yapılamıyor: {ozet['nedenler']}")
+        en_yuksek = ozet["en_yuksek_limit_kurus"]
+        self.assertGreater(en_yuksek, ozet["limit_kurus"])
+        if en_yuksek + 1_000 * TL <= kart_limiti.LIMIT_EN_COK_KURUS:
+            teklif = self._gonder("/api/ben/kredi-karti/limit/talep", {"yeni_limit_kurus": en_yuksek + 1_000 * TL}, 201)
+            self.assertEqual((teklif["karar"], teklif["teklif_limit_kurus"]), ("KARSI_TEKLIF", en_yuksek))
+            self.assertEqual(-self._hesap("KREDI_KARTI")["alt_sinir_kurus"], ozet["limit_kurus"])
+        onay = self._gonder("/api/ben/kredi-karti/limit/talep", {"yeni_limit_kurus": en_yuksek}, 201)
+        self.assertEqual((onay["karar"], onay["tur"]), ("ONAY", "ARTIS"))
+        self.assertEqual(-self._hesap("KREDI_KARTI")["alt_sinir_kurus"], en_yuksek)
+        # Kart limiti artınca kredi kartının günlük limit üst sınırı da artar.
+        self.assertEqual(self._al("/api/ben")["kart_limit_araligi"]["en_cok_kurus"]["KREDI"], en_yuksek)
+        # 30 gün dolmadan ikinci artış yapılmaz.
+        tekrar = self._al(f"/api/ben/kredi-karti/limit/on-degerlendirme?yeni_limit_kurus={en_yuksek + 100 * TL}")
+        self.assertEqual(tekrar["karar"], "RET")
+        self.assertTrue(any("30 gün" in n for n in tekrar["nedenler"]))
+        self._yeniden_ac()
+
+    def test_banka_karti_hareketleri_kartla_suzulur(self):
+        self._musteri()
+        kart = self.sim.db.execute("SELECT id FROM kartlar WHERE musteri_id = ? AND tur = 'BANKA'", (self.m,)).fetchone()
+        hareketler = self._al(f"/api/ben/hareketler?kart_id={kart['id']}&adet=100")
+        self.assertTrue(hareketler)
+        self.assertTrue(all(h["tur"] == "KART_HARCAMA" for h in hareketler))
+        # Başka müşterinin kartı süzülürse hiçbir şey gelmez.
+        baska = self.sim.db.execute("SELECT id FROM kartlar WHERE musteri_id <> ? LIMIT 1", (self.m,)).fetchone()
+        self.assertEqual(self._al(f"/api/ben/hareketler?kart_id={baska['id']}"), [])
 
 
 if __name__ == "__main__":

@@ -87,7 +87,7 @@ def _islemleri_bicimle(db: sqlite3.Connection, satirlar: list[sqlite3.Row]) -> l
 
 def islemler(db: sqlite3.Connection, *, karar: str | None = None, tur: str | None = None, musteri_id: int | None = None,
              hesap_id: int | None = None, sadece_uyarili: bool = False, once: int | None = None, sonra: int | None = None,
-             adet: int = 50) -> list[dict]:
+             adet: int = 50, kart_id: int | None = None) -> list[dict]:
     """Son işlemler, yeniden eskiye. 'once' verilirse o kimlikten eski olanlar gelir (sayfalama);
     'sonra' verilirse o kimlikten yeni olanlar eskiden yeniye gelir (canlı akış)."""
     kosullar, parametreler = [], []
@@ -108,6 +108,14 @@ def islemler(db: sqlite3.Connection, *, karar: str | None = None, tur: str | Non
         yer = ",".join("?" * len(hesaplar))
         kosullar.append(f"(i.gonderen_hesap_id IN ({yer}) OR i.alan_hesap_id IN ({yer}))")
         parametreler += hesaplar + hesaplar
+    # Bir kartla yapılan harcamalar (banka kartı hareketleri) kart kimliğiyle süzülür.
+    if kart_id is not None:
+        kosullar.append("i.kart_id = ?")
+        parametreler.append(kart_id)
+        # Müşteri süzgecinde yalnız müşterinin kendi kartı sorgulanabilir.
+        if musteri_id is not None:
+            kosullar.append("i.kart_id IN (SELECT id FROM kartlar WHERE musteri_id = ?)")
+            parametreler.append(musteri_id)
     if sadece_uyarili:
         kosullar.append("i.karar <> 'ONAY'")
     if once is not None:

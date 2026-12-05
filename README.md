@@ -25,7 +25,7 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 - Düzenli ödemeler: ayın seçilen gününde (1–28) otomatik çalışan düzenli havale ve fatura ödeme talimatları.
 - Kurgusal iş yerlerinde kartla ödeme ve kredi kartı borcu ödemesi.
 - Kredi kartı ekstresi, asgari ödeme ve taksit: hesap kesimi ve son ödeme takibi, asgari/dönem/tüm borç ödeme, akdi ve gecikme faizi bilgisi, 500 TL ve üzeri kart harcamalarında 2, 3, 6 veya 9 taksit seçeneği.
-- Kartı kullanıma kapatıp yeniden açma, internet alışverişine kapatma ve günlük limitini banka üst sınırına kadar kendin belirleme.
+- Kartlar bölümü: kredi ve banka kartları ayrı ekranlarda listelenir; kart seçildiğinde özet ve işlem menüsü üzerinden kart hareketleri, ekstre ve taksitler, kredi kartı limiti artırma/azaltma talebi (ön değerlendirme ve karşı teklif kabulüyle) ve kart ayarları (kullanıma kapatıp açma, internet izni, günlük limit) ayrı alt ekranlarda yönetilir.
 - Sanal kart: kredi kartı limitine bağlı, yalnızca internet alışverişinde geçerli ayrı numaralı kart oluşturma, günlük limitini ayarlama ve istediğin an silip yenisini alma.
 - Kategori bütçeleri: fatura hariç harcama kategorileri için aylık kart harcaması limiti belirleme, ilerleme çubuğuyla takip etme, düzenleme ve kaldırma (%80 ve %100 eşiklerinde bildirim gelir, harcama engellenmez).
 - Harcama analizi: son aylarda gelen ve giden para, bu ayın harcamalarının kategorilere dağılımı ve geçen ayın aynı dönemiyle karşılaştırma. Kart borcu ödemesi ve yatırım aktarımı gibi kendi hesapların arasındaki hareketler sayılmaz.

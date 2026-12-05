@@ -61,6 +61,13 @@ test.describe('telefon genişliği', () => {
     await page.goto('/doviz');
     await expect(kutu(page, 'Döviz ve altın al / sat')).toBeVisible();
     expect(await genislik()).toBeLessThanOrEqual(375);
+    // Yeni Kartlar ekranları (kredi kartları listesi ve kart ayrıntısı) 375 px genişlikte taşmaz.
+    await page.goto('/kartlar/kredi');
+    await expect(kutu(page, 'Kredi kartları')).toBeVisible();
+    expect(await genislik()).toBeLessThanOrEqual(375);
+    await kutu(page, 'Kredi kartları').getByRole('link').first().click();
+    await expect(page.getByRole('navigation', { name: 'Kart işlemleri' })).toBeVisible();
+    expect(await genislik()).toBeLessThanOrEqual(375);
     await page.goto('/panel');
     await expect(kutu(page, 'Canlı işlem akışı').getByRole('button').nth(1)).toBeVisible();
     await expect(kutu(page, 'Kurallara takılan işlemler').getByText('Reddedildi').first()).toBeVisible();

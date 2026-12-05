@@ -52,6 +52,9 @@ export default function OzetBolumu() {
 
   const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
   const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
+  // Özet ekranındaki kredi kartı kartı kredi kartı ayrıntı adresine bağlanır.
+  const krediKarti = ben.kartlar.find((k) => k.tur === 'KREDI');
+  const krediKartiYolu = krediKarti ? `/kartlar/${krediKarti.id}` : '/kartlar/kredi';
   // Açık ihtiyaç kredilerinden en yakın sonraki taksit bulunur.
   const krediNotu = krediVerisi?.kredi_notu ?? null;
   const sonrakiKrediTaksiti = (krediVerisi?.krediler ?? [])
@@ -141,7 +144,8 @@ export default function OzetBolumu() {
 
         <div className="min-w-0 space-y-4">
           {/* Kredi kartı özet kartı son ekstre bilgilerini gösterir ve tıklanınca Kartlar bölümüne gider. */}
-          {kredi && <KrediOzeti hesap={kredi} ekstre={ekstre} simdi={ben.simdi} yol="/kartlar" />}
+          {/* Kredi kartı özet kartı yeni kart ayrıntı adresine gider. */}
+          {kredi && <KrediOzeti hesap={kredi} ekstre={ekstre} simdi={ben.simdi} yol={krediKartiYolu} />}
 
           {/* Kredi notu ve varsa sonraki kredi taksiti özeti; tıklanınca Krediler bölümüne gider. */}
           {krediNotu && (

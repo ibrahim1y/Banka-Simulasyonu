@@ -1,8 +1,10 @@
 // Kredi kartı ekstresi, asgari ödeme, ekstre geçmişi ve taksitler bileşeni.
 // Hızlı ödeme düğmeleri artık doğrudan ödeme yerine kart borcu ödeme sayfasına yönlendirir.
-import { useNavigate } from 'react-router';
+// Ekstre geçmişi tablosu yerine son 5 kart hareketi ve tüm hareketlere geçiş bağlantısı eklendi.
+import { Link, useNavigate } from 'react-router';
 import { tarihBicimle } from '../../bicim.js';
-import { Kutu, birincilDugme, ikincilDugme } from '../../bilesenler/ortak.jsx';
+import IslemSatiri from '../../bilesenler/IslemSatiri.jsx';
+import { Kutu, Yukleniyor, birincilDugme, ikincilDugme } from '../../bilesenler/ortak.jsx';
 import {
   EKSTRE_DURUM_RENKLERI,
   ekstreDurumEtiketi,
@@ -31,7 +33,15 @@ function EkstreDurumRozeti({ durum }) {
 
 // Kredi kartı limit özeti, son ekstre, hızlı ödeme düğmeleri, ekstre geçmişi ve taksit listesi.
 // Ödeme onayı ayrı sayfaya taşındığından yerel gönderim durumları kaldırıldı.
-export default function KrediKartiEkstresi({ ekstre, simdi }) {
+// Son 5 kart hareketi ve tüm kart hareketleri bağlantısı için yeni özellikler eklendi.
+export default function KrediKartiEkstresi({
+  ekstre,
+  simdi,
+  sonHareketler = [],
+  hareketlerYukleniyor = false,
+  musteriId,
+  hareketlerYolu = null,
+}) {
   const navigate = useNavigate();
   const gizli = useGizli();
 
@@ -44,7 +54,6 @@ export default function KrediKartiEkstresi({ ekstre, simdi }) {
   const cubukRengi = yuzde >= 90 ? 'bg-rose-600' : yuzde >= 70 ? 'bg-amber-500' : 'bg-teal-700 dark:bg-teal-500';
   const oranlar = ekstre.oranlar ?? { akdi_onbinde: 375, gecikme_onbinde: 405, vergi_onbinde: 3000 };
   const taksitler = ekstre.taksitler ?? [];
-  const ekstreler = ekstre.ekstreler ?? [];
 
   // Hızlı ödeme düğmesi tıklandığında ilgili seçenekle kart borcu ödeme sayfası açılır.
   const odemeSayfasinaGit = (kod, tutarKurus) => {
@@ -238,58 +247,29 @@ export default function KrediKartiEkstresi({ ekstre, simdi }) {
         </div>
 
         {/* Yatay kaydırılabilir ekstre geçmişi tablosu. */}
-        {ekstreler.length > 0 && (
-          <div className="space-y-3">
-            <h3 id="ekstre-gecmisi-baslik" className="text-base font-semibold">Ekstre geçmişi</h3>
-            {/* Dar ekranda tablo klavyeyle de kaydırılabilsin diye kapsayıcı odaklanabilir. */}
-            <div
-              role="region"
-              aria-labelledby="ekstre-gecmisi-baslik"
-              tabIndex={0}
-              className="overflow-x-auto rounded-2xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 dark:border-slate-800"
-            >
-              <table aria-labelledby="ekstre-gecmisi-baslik" className="w-full min-w-[640px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
-                  <tr>
-                    <th scope="col" className="px-3 py-2.5 font-semibold">Kesim</th>
-                    <th scope="col" className="px-3 py-2.5 font-semibold">Son ödeme</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-semibold">Dönem borcu</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-semibold">Asgari</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-semibold">Ödenen</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-semibold">Faiz + vergi</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-semibold">Durum</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {ekstreler.map((satir) => {
-                    const faizVergi = (satir.faiz_kurus ?? 0) + (satir.vergi_kurus ?? 0);
-                    return (
-                      <tr key={satir.id}>
-                        <td className="whitespace-nowrap px-3 py-2.5">{tarihBicimle(satir.kesim)}</td>
-                        <td className="whitespace-nowrap px-3 py-2.5">{tarihBicimle(satir.son_odeme)}</td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
-                          {gizliBicimle(gizli, kurusuBicimle(satir.donem_borcu_kurus))}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
-                          {gizliBicimle(gizli, kurusuBicimle(satir.asgari_kurus))}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
-                          {gizliBicimle(gizli, kurusuBicimle(satir.odenen_kurus))}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
-                          {faizVergi > 0 ? gizliBicimle(gizli, kurusuBicimle(faizVergi)) : '—'}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                          <EkstreDurumRozeti durum={satir.durum} />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+        {/* Dar ekranda tablo klavyeyle de kaydırılabilsin diye kapsayıcı odaklanabilir. */}
+        {/* Ekstre geçmişi tablosu kaldırıldı; yerine son 5 kart hareketi ve tüm hareketler bağlantısı gösterilir. */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold">Son kart hareketleri</h3>
+            {hareketlerYolu && (
+              <Link to={hareketlerYolu} className="text-sm font-medium text-teal-700 underline dark:text-teal-400">
+                Tüm kart hareketleri
+              </Link>
+            )}
           </div>
-        )}
+          {hareketlerYukleniyor ? (
+            <Yukleniyor metin="Son hareketler yükleniyor…" />
+          ) : sonHareketler.length === 0 ? (
+            <p className="text-sm text-slate-500 dark:text-slate-400">Henüz kart hareketi yok.</p>
+          ) : (
+            <ul className="divide-y divide-slate-200 rounded-2xl border border-slate-200 px-4 dark:divide-slate-800 dark:border-slate-800">
+              {sonHareketler.slice(0, 5).map((islem) => (
+                <IslemSatiri key={islem.id} islem={islem} musteriId={musteriId} />
+              ))}
+            </ul>
+          )}
+        </div>
 
         {/* Akdi faiz, gecikme faizi ve vergi kurallarını açıklayan bilgi kutusu. */}
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-300">

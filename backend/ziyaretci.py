@@ -21,6 +21,7 @@ from sorgular import bu_ayki_kategori_harcamasi, bu_ayki_otomatik_aktarim
 from veritabani import DOVIZ_BIRIMLERI, IS_YERI_KATEGORILERI
 import doviz
 import ekstre
+import kart_limiti  # Kredi kartı limit talepleri.
 import kredi  # İhtiyaç kredisi başvurusu ve erken kapama.
 from simulasyon import Simulasyon
 from uretici import (_agirlikli, _ay_ekle, _rng, acik_sistem_hesabi, hesap_ac, istegi_ode, istegi_reddet, kart_ekle,
@@ -159,6 +160,8 @@ class ZiyaretciServisi:
         # Kredi başvurusu ve krediyi erken kapatma.
         sim.ziyaretci_olayi_tanimla("KREDI_BASVUR", self._kredi_basvur)
         sim.ziyaretci_olayi_tanimla("KREDI_KAPAT", self._kredi_kapat)
+        # Kredi kartı limit artırma ve azaltma talebi.
+        sim.ziyaretci_olayi_tanimla("KART_LIMIT_TALEBI", self._kart_limit_talebi)
         sim.ziyaretci_olayi_tanimla("VADELI_BOZ", self._vadeli_boz)
         # Sanal kart açma ve silme.
         sim.ziyaretci_olayi_tanimla("SANAL_KART_AC", self._sanal_kart_ac)
@@ -326,6 +329,13 @@ class ZiyaretciServisi:
 
     def kredi_kapat(self, musteri_id: int, kredi_id: int) -> dict:
         return self.sim.ziyaretci_olayi("KREDI_KAPAT", {"musteri_id": musteri_id, "kredi_id": kredi_id})
+
+    # Kredi kartı limit talebi; sonuç hemen döner.
+    def kart_limit_talebi(self, musteri_id: int, yeni_limit_kurus: int) -> dict:
+        return self.sim.ziyaretci_olayi("KART_LIMIT_TALEBI", {"musteri_id": musteri_id, "yeni_limit_kurus": yeni_limit_kurus})
+
+    def _kart_limit_talebi(self, zaman: int, veri: dict) -> dict:
+        return kart_limiti.talep_et(self.db, zaman, veri["musteri_id"], veri["yeni_limit_kurus"])
 
     def _kredi_basvur(self, zaman: int, veri: dict) -> dict:
         return kredi.basvur(self.sim.motor, self.db, zaman, veri["musteri_id"], veri["tutar_kurus"], veri["vade_ay"])

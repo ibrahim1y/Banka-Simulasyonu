@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 import doviz
 import ekstre
+import kart_limiti  # Kredi kartı limit talepleri.
 import kredi  # Kredi notu, başvuru ve kredi özeti.
 import koruma
 import sorgular
@@ -215,8 +216,9 @@ def get_harcama_analizi(db=Depends(okuma_db), m: int = Depends(musteri)):
 
 @router.get("/ben/hareketler")
 def get_hareketler(db=Depends(okuma_db), m: int = Depends(musteri), hesap_id: int | None = None, once: int | None = None,
-                   adet: int = Query(30, ge=1, le=100)):
-    return sorgular.islemler(db, musteri_id=m, hesap_id=hesap_id, once=once, adet=adet)
+                   adet: int = Query(30, ge=1, le=100), kart_id: int | None = None):
+    # kart_id verilirse yalnız o kartla yapılan harcamalar gelir; müşteri süzgeci başkasının kartını engeller.
+    return sorgular.islemler(db, musteri_id=m, hesap_id=hesap_id, once=once, adet=adet, kart_id=kart_id)
 
 
 @router.get("/ben/bildirimler")
@@ -252,6 +254,34 @@ def get_ekstre(db=Depends(okuma_db), m: int = Depends(musteri)):
 @router.get("/ben/kredi")
 def get_kredi(db=Depends(okuma_db), m: int = Depends(musteri)):
     return kredi.kredi_ozeti(db, m, sorgular.simulasyon_zamani(db))
+
+
+# Kredi kartı limiti, artış uygunluğu ve geçmiş talepler.
+@router.get("/ben/kredi-karti/limit")
+def get_kart_limiti(db=Depends(okuma_db), m: int = Depends(musteri)):
+    try:
+        return kart_limiti.limit_ozeti(db, m, sorgular.simulasyon_zamani(db))
+    except GecersizIstek as hata:
+        raise HTTPException(404, str(hata)) from hata
+
+
+# Limit talebinin kaydetmeden önizlemesi.
+@router.get("/ben/kredi-karti/limit/on-degerlendirme")
+def get_kart_limiti_on_degerlendirme(yeni_limit_kurus: int = Query(gt=0, le=EN_YUKSEK_TUTAR_KURUS), db=Depends(okuma_db),
+                                     m: int = Depends(musteri)):
+    try:
+        return kart_limiti.degerlendir(db, m, sorgular.simulasyon_zamani(db), yeni_limit_kurus)
+    except GecersizIstek as hata:
+        raise HTTPException(422, str(hata)) from hata
+
+
+class KartLimitTalebi(BaseModel):
+    yeni_limit_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+
+
+@router.post("/ben/kredi-karti/limit/talep", status_code=201)
+def post_kart_limit_talebi(istek: KartLimitTalebi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _calistir(s.kart_limit_talebi, m, istek.yeni_limit_kurus)
 
 
 # Başvurmadan önce sonucun ve ödeme planının önizlemesi; hiçbir şey kaydedilmez.

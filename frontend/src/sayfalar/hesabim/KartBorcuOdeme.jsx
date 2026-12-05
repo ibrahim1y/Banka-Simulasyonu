@@ -129,9 +129,10 @@ export default function KartBorcuOdeme() {
   return (
     <div className="space-y-6">
       {/* Sayfa başlığı ve Kartlar bölümüne dönüş bağlantısı. */}
+      {/* Kartlara dön bağlantısı kredi kartları ekranına yönlendirir. */}
       <div className="space-y-2">
         <Link
-          to="/kartlar"
+          to="/kartlar/kredi"
           className="inline-flex items-center gap-1.5 text-sm font-medium text-teal-700 hover:underline dark:text-teal-400"
         >
           <span aria-hidden="true">←</span>
@@ -149,7 +150,8 @@ export default function KartBorcuOdeme() {
         <Kutu>
           <p className="text-sm text-slate-600 dark:text-slate-300">Kredi kartı veya vadesiz hesabınız bulunamadı.</p>
           <div className="mt-4">
-            <Link to="/kartlar" className={`${ikincilDugme} inline-flex items-center justify-center`}>
+            {/* Kartlara dön bağlantısı kredi kartları ekranına yönlendirir. */}
+            <Link to="/kartlar/kredi" className={`${ikincilDugme} inline-flex items-center justify-center`}>
               Kartlara dön
             </Link>
           </div>
@@ -199,7 +201,8 @@ export default function KartBorcuOdeme() {
             </dl>
 
             <div className="flex flex-wrap gap-3">
-              <Link to="/kartlar" className={`${birincilDugme} inline-flex items-center justify-center`}>
+              {/* Ödeme sonrası Kartlara dön bağlantısı kredi kartları ekranına gider. */}
+              <Link to="/kartlar/kredi" className={`${birincilDugme} inline-flex items-center justify-center`}>
                 Kartlara dön
               </Link>
               <Link to="/" className={`${ikincilDugme} inline-flex items-center justify-center`}>
@@ -336,7 +339,8 @@ export default function KartBorcuOdeme() {
                 <button
                   type="button"
                   disabled={bekliyor}
-                  onClick={() => navigate('/kartlar')}
+                  // Vazgeç düğmesi kredi kartları ekranına döner.
+                  onClick={() => navigate('/kartlar/kredi')}
                   className={ikincilDugme}
                 >
                   Vazgeç

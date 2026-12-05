@@ -196,3 +196,42 @@ test('hazır geçmişli müşteri geçmiş hareketleriyle açılır', async ({ p
   await page.getByRole('button', { name: /Bildirimler/ }).click();
   await expect(page.getByText(/geçmişindeki maaşlar, harcamalar/)).toBeVisible();
 });
+
+// Hazır geçmişli müşteride kredi notu, ön değerlendirme, başvuru ve başvuru geçmişi sınanır.
+test('hazır geçmişli müşteride kredi ön değerlendirmesi ve başvurusu çalışır', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Hazır geçmişli müşteriyle başla' }).click();
+  await expect(page.getByRole('heading', { name: /^Merhaba, / })).toBeVisible();
+
+  await bolumeGit(page, 'Krediler');
+  await expect(page.getByRole('heading', { name: 'Krediler', level: 1 })).toBeVisible();
+  const notKutu = kutu(page, 'Kredi notu');
+  await expect(notKutu).toBeVisible();
+  await expect(notKutu).toContainText(/Çok iyi|İyi|Az riskli|Orta riskli|En riskli/);
+
+  const basvuruKutu = kutu(page, 'İhtiyaç kredisi başvurusu');
+  await basvuruKutu.getByLabel('Kredi tutarı (TL)').fill('10.000');
+  await basvuruKutu.getByRole('button', { name: '12 ay', exact: true }).click();
+  await expect(basvuruKutu.getByText('Ön değerlendirme sonucu')).toBeVisible();
+  await expect(basvuruKutu).toContainText(/Onaylanabilir|Karşı teklif|Uygun değil/);
+
+  page.once('dialog', (diyalog) => diyalog.accept());
+  await basvuruKutu.getByRole('button', { name: 'Başvur', exact: true }).click();
+  await expect(basvuruKutu.getByRole('status')).toContainText(/onaylandı|karşı teklif|uygun görülmedi/i);
+
+  const gecmisKutu = kutu(page, 'Başvuru geçmişi');
+  await expect(gecmisKutu).toContainText('₺10.000,00');
+  await expect(gecmisKutu).toContainText('12 ay');
+});
+
+// Geliri olmayan yeni müşteride ön değerlendirmenin uygun değil ve gelir nedeni gösterdiği sınanır.
+test('geliri olmayan boş müşteride kredi ön değerlendirmesi uygun değil döner', async ({ page }) => {
+  await musteriOlustur(page);
+  await bolumeGit(page, 'Krediler');
+  const basvuruKutu = kutu(page, 'İhtiyaç kredisi başvurusu');
+  await basvuruKutu.getByLabel('Kredi tutarı (TL)').fill('10.000');
+  await basvuruKutu.getByRole('button', { name: '12 ay', exact: true }).click();
+  await expect(basvuruKutu.getByText('Ön değerlendirme sonucu')).toBeVisible();
+  await expect(basvuruKutu).toContainText('Uygun değil');
+  await expect(basvuruKutu).toContainText(/gelir/i);
+});

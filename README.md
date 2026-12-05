@@ -20,6 +20,7 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 - Kumbara: para üstünü otomatik biriktirme (banka kartı harcamaları bir sonraki 10 TL'ye yuvarlanır), birikim hedefi ve ilerleme takibi, kumbaraya para yatırma ve çekme, yıllık faiz bilgisi ve aylık tahmini net faiz gösterimi.
 - Vadeli mevduat: 32, 92, 181 veya 365 gün vadeli hesap açma, brüt faiz, stopaj, net faiz ve vade sonu tutarı canlı hesaplama, açık hesapları takip etme ve vadeden önce bozma.
 - Kredi hesaplayıcı: tutar, vade (3–36 ay) ve aylık akdi faize göre %15 KKDF ve %15 BSMV dahil aylık taksit, toplam geri ödeme ve açılır ödeme planı tablosu (yalnızca hesaplayıcıdır, kredi kullandırılmaz).
+- Kredi notu ve ihtiyaç kredisi: beş bileşenli kredi notu (1–1900, beş risk sınıfı), yükseltme ipuçları, anlık ön değerlendirme ve ödeme planı, karşı teklif kabulü, açık kredi ve taksit takibi, erken kapama ve başvuru geçmişi.
 - Para iste ve bölüştür: tanıdıklardan veya başka hesaplardan tek seferde para isteme, hesabı kişi başı eşit bölüştürme, gelen istekleri ödeme veya reddetme, giden istekleri geri alma.
 - Düzenli ödemeler: ayın seçilen gününde (1–28) otomatik çalışan düzenli havale ve fatura ödeme talimatları.
 - Kurgusal iş yerlerinde kartla ödeme ve kredi kartı borcu ödemesi.
@@ -32,7 +33,7 @@ Siteye giren her ziyaretçiye kendi sanal müşterisi açılır. Ziyaretçi bu m
 - Hesap hareketleri ve bildirimler. Sonuç kutusu, işlemin hangi kurala takıldığını anlatır.
 - Şüpheli işlemde onay adımı: uyarı kuralına takılan havaleler hemen gerçekleşmez; 15 dakika içinde onaylanabilir veya iptal edilebilir.
 - Güvenlik eğitimi: kurgusal dolandırıcılık senaryoları, anlık geri bildirim, puan takibi ve temel güvenlik kuralları.
-- Bölümlere ayrılmış Hesabım deneyimi: Özet, Hesaplar, Kartlar, Ödemeler, Birikim, Döviz ve Altın, Güvenlik bölümleri arasında kesintisiz gezinme.
+- Bölümlere ayrılmış Hesabım deneyimi: Özet, Hesaplar, Kartlar, Ödemeler, Birikim, Krediler, Döviz ve Altın, Güvenlik bölümleri arasında kesintisiz gezinme.
 - Döviz ve altın: Amerikan Doları, Euro ve Gram Altın güncel alış-satış kurları, son 30 günün kur grafikleri, anlık TL önizlemeli alım-satım ve varlık takibi.
 - Giriş geçmişi: son oturumların tarih-saat ve cihaz bilgisiyle Güvenlik bölümünde listelenmesi.
 - Otomatik yatırım izni ve fiyat alarmı bildirimleri: yatırım platformundaki düzenli yatırım talimatları için aylık sınır belirleme, otomatik para taleplerini işleme ve fiyat alarmlarını bildirimlere kaydetme.

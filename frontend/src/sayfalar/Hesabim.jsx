@@ -26,6 +26,10 @@ const YENILEME_ARALIGI_MS = 15_000;
 const ekstreGetir = () =>
   apiAl('/api/ben/ekstre').catch((e) => (e instanceof ApiHatasi && e.durum === 404 ? null : Promise.reject(e)));
 
+// Kredi notu ve ihtiyaç kredisi verisi sayfayla birlikte getirilir.
+const krediGetir = () =>
+  apiAl('/api/ben/kredi').catch((e) => (e instanceof ApiHatasi && e.durum === 404 ? null : Promise.reject(e)));
+
 const getir = () =>
   Promise.all([
     apiAl('/api/ben'),
@@ -36,6 +40,7 @@ const getir = () =>
     apiAl('/api/ben/vadeli'),
     apiAl('/api/ben/bekleyen-islemler'),
     ekstreGetir(),
+    krediGetir(),
   ]);
 
 // Bakiyenin altındaki hızlı işlemler. İlk üçü aşağıdaki formun ilgili sekmesini açar.
@@ -46,6 +51,8 @@ const BOLUMLER = [
   { yol: '/kartlar', ad: 'Kartlar', cizim: 'M3 6h18v12H3zM3 10.5h18' },
   { yol: '/odemeler', ad: 'Ödemeler', cizim: 'M6 18 18 6M9 6h9v9' },
   { yol: '/birikim', ad: 'Birikim', cizim: 'M12 3v18M5 10l7-7 7 7' },
+  // Kredi notu ve ihtiyaç kredisi bölümü menü öğesi.
+  { yol: '/krediler', ad: 'Krediler', cizim: 'M3 7h18v10H3zM12 12a2 2 0 1 0 0 .01M6 12h.01M18 12h.01' },
   { yol: '/doviz', ad: 'Döviz ve Altın', cizim: 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6' },
   { yol: '/guvenlik', ad: 'Güvenlik', cizim: 'M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6z' },
 ];
@@ -103,6 +110,8 @@ export default function Hesabim() {
   const [bekleyenIslemler, setBekleyenIslemler] = useState([]);
   // Kredi kartı ekstresi ve taksit verisi durumu.
   const [ekstre, setEkstre] = useState(null);
+  // Kredi notu ve ihtiyaç kredisi verisi durumu.
+  const [kredi, setKredi] = useState(null);
   const [sonaGelindi, setSonaGelindi] = useState(false);
   const [eskilerYukleniyor, setEskilerYukleniyor] = useState(false);
   const [hata, setHata] = useState(null);
@@ -116,8 +125,9 @@ export default function Hesabim() {
   // Vadeli mevduat verisi de yenileme yanıtıyla güncellenir.
   // Onay bekleyen işlemler listesi de yenileme yanıtıyla güncellenir.
   // Kredi kartı ekstresi verisi de yenileme yanıtıyla güncellenir.
+  // Kredi notu ve ihtiyaç kredisi verisi de yenileme yanıtıyla güncellenir.
   const uygula = useCallback(
-    ([yeniBen, ilkSayfa, yeniAnaliz, yeniIstekler, yeniTalimatlar, yeniVadeli, yeniBekleyenler, yeniEkstre]) => {
+    ([yeniBen, ilkSayfa, yeniAnaliz, yeniIstekler, yeniTalimatlar, yeniVadeli, yeniBekleyenler, yeniEkstre, yeniKredi]) => {
       setBen(yeniBen);
       setAnaliz(yeniAnaliz);
       setIstekler(yeniIstekler);
@@ -125,6 +135,7 @@ export default function Hesabim() {
       setVadeli(yeniVadeli);
       setBekleyenIslemler(yeniBekleyenler ?? []);
       setEkstre(yeniEkstre ?? null);
+      setKredi(yeniKredi ?? null);
       setHareketler((onceki) => yenileriBasaEkle(onceki, ilkSayfa));
       if (ilkSayfa.length < SAYFA) setSonaGelindi(true);
       setHata(null);
@@ -140,6 +151,8 @@ export default function Hesabim() {
       setBen(null);
       // Oturum geçersizleştiğinde ekstre durumu temizlenir.
       setEkstre(null);
+      // Oturum geçersizleştiğinde kredi durumu temizlenir.
+      setKredi(null);
       setNot('Önceki sanal müşterine ulaşılamadı. Yeni bir müşteri oluşturabilirsin.');
     } else {
       setHata(e.message);
@@ -235,6 +248,8 @@ export default function Hesabim() {
     setBekleyenIslemler([]);
     // Müşteri unutulduğunda kredi kartı ekstresi verisi temizlenir.
     setEkstre(null);
+    // Müşteri unutulduğunda kredi verisi temizlenir.
+    setKredi(null);
     // Müşteri unutulduğunda oturum kaydı işareti de sıfırlanır.
     oturumKaydedilenRef.current = null;
     try {
@@ -258,6 +273,8 @@ export default function Hesabim() {
     bekleyenIslemler,
     // Kredi kartı ekstresi verisi alt bölümlerle paylaşılır.
     ekstre,
+    // Kredi notu ve ihtiyaç kredisi verisi alt bölümlerle paylaşılır.
+    kredi,
     sonaGelindi,
     eskilerYukleniyor,
     dahaFazla,

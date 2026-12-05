@@ -1,9 +1,11 @@
 // Hesabım ana ekranı (Özet): karşılama, toplam varlık, hızlı işlemler, hesap özetleri, bekleyen işlemler, son 5 hareket ve okunmamış bildirimler.
 import { Link, useOutletContext } from 'react-router';
-import { PROFILLER, etiket } from '../../bicim.js';
+import { PROFILLER, etiket, tarihBicimle } from '../../bicim.js';
 import IslemSatiri from '../../bilesenler/IslemSatiri.jsx';
 import { Kutu } from '../../bilesenler/ortak.jsx';
 import { gizliBicimle, useGizli } from '../../gizli.js';
+// Özet kredi notu kartı için not rengi yardımcısı içe aktarılır.
+import { notRengi } from '../../kredi.js';
 import { kurusuBicimle } from '../../para.js';
 import BekleyenIslemler from './BekleyenIslemler.jsx';
 import Bildirimler from './Bildirimler.jsx';
@@ -44,11 +46,18 @@ function YuvarlakSimge({ cizim, vurgulu }) {
 
 export default function OzetBolumu() {
   // Kredi kartı özet kartında son ekstre bilgisini göstermek için ekstre bağlamdan alınır.
-  const { ben, hareketler, vadeli, bekleyenIslemler, ekstre, yenile } = useOutletContext();
+  // Özet ekranındaki kredi notu kartı için kredi verisi bağlamdan alınır.
+  const { ben, hareketler, vadeli, bekleyenIslemler, ekstre, kredi: krediVerisi, yenile } = useOutletContext();
   const gizli = useGizli();
 
   const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
   const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
+  // Açık ihtiyaç kredilerinden en yakın sonraki taksit bulunur.
+  const krediNotu = krediVerisi?.kredi_notu ?? null;
+  const sonrakiKrediTaksiti = (krediVerisi?.krediler ?? [])
+    .filter((k) => k.durum === 'AKTIF' && k.sonraki_taksit)
+    .map((k) => k.sonraki_taksit)
+    .sort((a, b) => a.vade - b.vade)[0] ?? null;
   const acikVadeliler = (vadeli?.hesaplar ?? []).filter((h) => h.durum === 'ACIK');
   const vadeliToplam = acikVadeliler.reduce((t, h) => t + h.anapara_kurus, 0);
   const kumbaraBakiye = ben.kumbara?.bakiye_kurus ?? 0;
@@ -133,6 +142,53 @@ export default function OzetBolumu() {
         <div className="min-w-0 space-y-4">
           {/* Kredi kartı özet kartı son ekstre bilgilerini gösterir ve tıklanınca Kartlar bölümüne gider. */}
           {kredi && <KrediOzeti hesap={kredi} ekstre={ekstre} simdi={ben.simdi} yol="/kartlar" />}
+
+          {/* Kredi notu ve varsa sonraki kredi taksiti özeti; tıklanınca Krediler bölümüne gider. */}
+          {krediNotu && (
+            <Link
+              to="/krediler"
+              className="block rounded-3xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+            >
+              <Kutu className="transition-shadow hover:ring-2 hover:ring-teal-600/30">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold">Kredi notu</p>
+                    <span className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${notRengi(krediNotu.etiket).rozet}`}>
+                      {krediNotu.etiket}
+                    </span>
+                  </div>
+                  <p className="font-baslik text-3xl font-semibold tabular-nums">
+                    {krediNotu.skor}
+                    <span className="text-sm font-normal text-slate-500 dark:text-slate-400">
+                      /{krediNotu.en_cok ?? 1900}
+                    </span>
+                  </p>
+                </div>
+                {/* Gecikmiş taksit kırmızı uyarıyla ve gecikme faiziyle birlikte gösterilir. */}
+                {sonrakiKrediTaksiti && (
+                  <div
+                    className={`mt-3 flex items-center justify-between gap-2 border-t pt-3 text-xs ${
+                      sonrakiKrediTaksiti.durum === 'GECIKMEDE'
+                        ? 'border-rose-200 font-medium text-rose-700 dark:border-rose-900 dark:text-rose-300'
+                        : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    <span>
+                      {sonrakiKrediTaksiti.durum === 'GECIKMEDE' ? 'Gecikmiş kredi taksiti' : 'Sonraki kredi taksiti'} (
+                      {tarihBicimle(sonrakiKrediTaksiti.vade)})
+                    </span>
+                    <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                      {gizliBicimle(
+                        gizli,
+                        kurusuBicimle(sonrakiKrediTaksiti.taksit_kurus + (sonrakiKrediTaksiti.gecikme_faizi_kurus ?? 0)),
+                      )}
+                    </span>
+                  </div>
+                )}
+              </Kutu>
+              <span className="sr-only">Kredi notu ve ihtiyaç kredisi ayrıntılarına git</span>
+            </Link>
+          )}
 
           <Kutu
             baslik="Birikim özeti"

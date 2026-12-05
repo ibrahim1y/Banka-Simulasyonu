@@ -43,6 +43,16 @@ describe('etiket', () => {
     expect(etiket(ISLEM_TURLERI, 'HAVALE')).toBe('Havale');
     expect(etiket(ISLEM_TURLERI, 'YENI_TUR')).toBe('YENI_TUR');
   });
+
+  // Kredi ve kart faiz/vergi işlem türlerinin Türkçe etiketleri doğrulanır.
+  it('kredi ve kart faiz/vergi işlem türlerini Türkçeye çevirir', () => {
+    expect(etiket(ISLEM_TURLERI, 'KREDI_KULLANDIRIM')).toBe('Kredi kullandırımı');
+    expect(etiket(ISLEM_TURLERI, 'KREDI_TAKSIT')).toBe('Kredi taksiti');
+    expect(etiket(ISLEM_TURLERI, 'KREDI_FAIZI')).toBe('Kredi faizi');
+    expect(etiket(ISLEM_TURLERI, 'KREDI_VERGISI')).toBe('Kredi faizi vergisi');
+    expect(etiket(ISLEM_TURLERI, 'KART_FAIZI')).toBe('Kart faizi');
+    expect(etiket(ISLEM_TURLERI, 'KART_VERGISI')).toBe('Kart faizi vergisi');
+  });
 });
 
 describe('hataMesaji', () => {

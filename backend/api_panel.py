@@ -78,6 +78,9 @@ def get_musteri(musteri_id: int, db=Depends(okuma_db)):
     if detay is None:
         raise HTTPException(404, "Müşteri bulunamadı")
     detay["son_islemler"] = sorgular.islemler(db, musteri_id=musteri_id, adet=25)
+    # Panelde müşterinin kredi notu ve bileşenleri de gösterilir.
+    import kredi
+    detay["kredi_notu"] = kredi.kredi_notu(db, musteri_id, sorgular.simulasyon_zamani(db))
     return detay
 
 

@@ -4,6 +4,8 @@ import { apiAl } from '../../api.js';
 import { KART_TURLERI, PROFILLER, etiket, kullanilabilir } from '../../bicim.js';
 import IslemSatiri from '../../bilesenler/IslemSatiri.jsx';
 import { girdiSinifi, HataKutusu, ikincilDugme, Kutu, Yukleniyor } from '../../bilesenler/ortak.jsx';
+// Panel müşteri ayrıntısında kredi notu renkleri için yardımcı içe aktarılır.
+import { notRengi } from '../../kredi.js';
 import { kurusuBicimle } from '../../para.js';
 
 // Müşteri arama. Yazmayı bıraktıktan kısa süre sonra arar; her tuşta sunucuya gitmez.
@@ -132,7 +134,12 @@ export function MusteriDetayi({ musteriId, kapat }) {
                     {h.ad} · <span className="font-mono">{h.numara}</span>
                   </p>
                   <p className="text-lg font-semibold tabular-nums">
-                    {h.tur === 'KREDI_KARTI' ? `${kurusuBicimle(0 - h.bakiye_kurus)} borç` : kurusuBicimle(h.bakiye_kurus)}
+                    {/* Kredi kartı ve ihtiyaç kredisi hesapları eksi işaretsiz borç olarak gösterilir. */}
+                    {h.tur === 'KREDI_KARTI'
+                      ? `${kurusuBicimle(0 - h.bakiye_kurus)} borç`
+                      : h.tur === 'KREDI'
+                        ? `${kurusuBicimle(Math.max(0, 0 - h.bakiye_kurus))} kalan borç`
+                        : kurusuBicimle(h.bakiye_kurus)}
                   </p>
                   {h.tur === 'KREDI_KARTI' && (
                     <p className="text-xs text-slate-500 dark:text-slate-400">Kullanılabilir: {kurusuBicimle(kullanilabilir(h))}</p>
@@ -140,6 +147,57 @@ export function MusteriDetayi({ musteriId, kapat }) {
                 </div>
               ))}
             </div>
+            {/* Banka paneli müşteri ayrıntısında kredi notu ve küçük bileşen çubukları. */}
+            {detay.kredi_notu && (
+              <div className="space-y-2.5 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold">Kredi notu</h3>
+                  <div className="flex items-center gap-2">
+                    <span className="font-baslik text-lg font-bold tabular-nums">
+                      {detay.kredi_notu.skor}
+                      <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                        /{detay.kredi_notu.en_cok ?? 1900}
+                      </span>
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${notRengi(detay.kredi_notu.etiket).rozet}`}
+                    >
+                      {detay.kredi_notu.etiket}
+                    </span>
+                  </div>
+                </div>
+                {detay.kredi_notu.bilesenler?.length > 0 && (
+                  <ul className="grid gap-2 sm:grid-cols-2">
+                    {detay.kredi_notu.bilesenler.map((b) => {
+                      const yuzde = b.en_cok > 0 ? Math.min(100, Math.max(0, Math.round((b.puan / b.en_cok) * 100))) : 0;
+                      return (
+                        <li key={b.kod} className="space-y-1 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-slate-600 dark:text-slate-300">{b.ad}</span>
+                            <span className="shrink-0 font-semibold tabular-nums">
+                              {b.puan}/{b.en_cok}
+                            </span>
+                          </div>
+                          <div
+                            role="progressbar"
+                            aria-label={b.ad}
+                            aria-valuenow={b.puan}
+                            aria-valuemin={0}
+                            aria-valuemax={b.en_cok}
+                            className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+                          >
+                            <div
+                              className={`h-full rounded-full ${notRengi(detay.kredi_notu.etiket).cubuk}`}
+                              style={{ width: `${yuzde}%` }}
+                            />
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
             <div>
               <h3 className="mb-1 text-sm font-semibold">Kartlar</h3>
               <ul className="space-y-1 text-sm">

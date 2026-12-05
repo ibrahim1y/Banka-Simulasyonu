@@ -15,6 +15,9 @@ export default function HesaplarBolumu() {
 
   const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
   const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
+  // İhtiyaç kredisi hesapları kalan borç olarak listelenmek üzere ayrılır.
+  // Borcu kalmayan, kapanmış kredilerin hesapları listelenmez.
+  const krediHesaplari = ben.hesaplar.filter((h) => h.tur === 'KREDI' && h.bakiye_kurus < 0);
   const acikVadeliler = (vadeli?.hesaplar ?? []).filter((h) => h.durum === 'ACIK');
 
   return (
@@ -40,7 +43,8 @@ export default function HesaplarBolumu() {
         </div>
         <div className="min-w-0 space-y-5">
           {kredi && <KrediOzeti hesap={kredi} />}
-          {(ben.kumbara || acikVadeliler.length > 0) && (
+          {/* Kredi hesapları da diğer hesaplar kutusunda kalan borç olarak gösterilir. */}
+          {(ben.kumbara || acikVadeliler.length > 0 || krediHesaplari.length > 0) && (
             <Kutu baslik="Diğer hesaplarım">
               <ul className="divide-y divide-slate-200 text-sm dark:divide-slate-800">
                 {ben.kumbara && (
@@ -63,6 +67,21 @@ export default function HesaplarBolumu() {
                     <span className="font-semibold tabular-nums">
                       {gizliBicimle(gizli, kurusuBicimle(h.anapara_kurus))}
                     </span>
+                  </li>
+                ))}
+                {/* Kredi hesaplarının eksi bakiyesi "Kalan borç" olarak eksi işaretsiz gösterilir. */}
+                {krediHesaplari.map((h) => (
+                  <li key={h.id} className="flex items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{h.ad}</p>
+                      <p className="font-mono text-xs text-slate-500 dark:text-slate-400">{h.numara}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="font-semibold tabular-nums">
+                        {gizliBicimle(gizli, kurusuBicimle(Math.max(0, 0 - h.bakiye_kurus)))}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">Kalan borç</p>
+                    </div>
                   </li>
                 ))}
               </ul>

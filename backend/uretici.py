@@ -156,7 +156,9 @@ def _kurus(tl: float) -> int:
 # Kumbara hesapları 4000 önekini alır.
 HESAP_ONEKLERI = {"VADESIZ": 1000, "KREDI_KARTI": 2000, "IS_YERI": 3000, "SISTEM": 9000, "BIRIKIM": 4000,
                   # Vadeli hesaplar 5000 önekini alır.
-                  "VADELI": 5000}
+                  "VADELI": 5000,
+                  # Kredi hesapları 6000 önekini alır.
+                  "KREDI": 6000}
 
 
 def hesap_numarasi(db: sqlite3.Connection, tur: str) -> str:
@@ -631,6 +633,13 @@ class Planlayici:
             sahip, sayac = EKSTRE_SIRA_ARALIGI + 500_000 + e["id"], 0
             ekle(10 * SAAT, "SON_ODEME", e["musteri_id"], e["id"])
 
+        # Vadesi bugün olan ya da geçmiş, ödenmemiş taksiti olan her kredi için sabah tahsilat denenir.
+        for k in self.db.execute("SELECT DISTINCT k.id, k.musteri_id FROM krediler k JOIN kredi_taksitleri t ON t.kredi_id = k.id"
+                                 " WHERE k.durum = 'AKTIF' AND t.odeme_zamani IS NULL AND t.vade < ? ORDER BY k.id",
+                                 (gun_baslangici + GUN,)).fetchall():
+            sahip, sayac = KREDI_SIRA_ARALIGI + k["id"], 0
+            ekle(9 * SAAT, "KREDI_TAKSIT", k["musteri_id"], k["id"])
+
         # Ayın ilk günü kumbaralara geçen ayın ortalama gün sonu bakiyesi üzerinden faiz işlenir.
         if yerel.day == 1:
             for k in self.db.execute("SELECT musteri_id, hesap_id FROM kumbaralar ORDER BY musteri_id").fetchall():
@@ -660,6 +669,8 @@ VADELI_SIRA_ARALIGI = 3_000_000
 KUMBARA_FAIZ_SIRA_ARALIGI = 4_000_000
 # Hesap kesimi ve son ödeme hatırlatmalarının sıra numarası aralığı.
 EKSTRE_SIRA_ARALIGI = 5_000_000
+# Kredi taksiti tahsilatının sıra aralığı.
+KREDI_SIRA_ARALIGI = 6_000_000
 # Kumbaranın kurgusal yıllık faizi (on binde bir) ve vadesiz sayıldığı için uygulanan stopaj.
 KUMBARA_FAIZI_ONBINDE = 3_000
 KUMBARA_STOPAJI_ONBINDE = 1_750
@@ -833,6 +844,11 @@ class Uygulayici:
                 ekstre.ekstre_kes(self.motor, self.db, olay.zaman, olay.veri[0])
             else:
                 ekstre.son_odeme_hatirlat(self.db, olay.zaman, olay.veri[0])
+            return None
+        # Kredi taksiti tahsilatı.
+        if olay.tur == "KREDI_TAKSIT":
+            import kredi
+            kredi.taksit_tahsil(self.motor, self.db, olay.zaman, olay.veri[0])
             return None
         raise ValueError(f"Bilinmeyen olay türü: {olay.tur}")
 

@@ -45,6 +45,13 @@ export const ISLEM_TURLERI = {
   // Döviz ve altın alım-satım hareketleri için işlem türü etiketleri.
   DOVIZ_ALIS: 'Döviz / altın alışı',
   DOVIZ_SATIS: 'Döviz / altın satışı',
+  // İhtiyaç kredisi ve kredi kartı faiz/vergi işlem türü etiketleri.
+  KREDI_KULLANDIRIM: 'Kredi kullandırımı',
+  KREDI_TAKSIT: 'Kredi taksiti',
+  KREDI_FAIZI: 'Kredi faizi',
+  KREDI_VERGISI: 'Kredi faizi vergisi',
+  KART_FAIZI: 'Kart faizi',
+  KART_VERGISI: 'Kart faizi vergisi',
 };
 
 // Kart türü kodlarının ekrandaki Türkçe etiketleri.

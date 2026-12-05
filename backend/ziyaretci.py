@@ -21,6 +21,7 @@ from sorgular import bu_ayki_kategori_harcamasi, bu_ayki_otomatik_aktarim
 from veritabani import DOVIZ_BIRIMLERI, IS_YERI_KATEGORILERI
 import doviz
 import ekstre
+import kredi  # İhtiyaç kredisi başvurusu ve erken kapama.
 from simulasyon import Simulasyon
 from uretici import (_agirlikli, _ay_ekle, _rng, acik_sistem_hesabi, hesap_ac, istegi_ode, istegi_reddet, kart_ekle,
                      sistem_hesabi, vadeli_kapat)
@@ -155,6 +156,9 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("TALIMAT_SIL", self._talimat_sil)
         # Vadeli hesap açma ve vadesinden önce bozma.
         sim.ziyaretci_olayi_tanimla("VADELI_AC", self._vadeli_ac)
+        # Kredi başvurusu ve krediyi erken kapatma.
+        sim.ziyaretci_olayi_tanimla("KREDI_BASVUR", self._kredi_basvur)
+        sim.ziyaretci_olayi_tanimla("KREDI_KAPAT", self._kredi_kapat)
         sim.ziyaretci_olayi_tanimla("VADELI_BOZ", self._vadeli_boz)
         # Sanal kart açma ve silme.
         sim.ziyaretci_olayi_tanimla("SANAL_KART_AC", self._sanal_kart_ac)
@@ -315,6 +319,19 @@ class ZiyaretciServisi:
 
     def talimat_sil(self, musteri_id: int, talimat_id: int) -> None:
         self.sim.ziyaretci_olayi("TALIMAT_SIL", {"musteri_id": musteri_id, "talimat_id": talimat_id})
+
+    # Kredi başvurusu; karar ve onaylandıysa açılan kredinin bilgisi döner.
+    def kredi_basvur(self, musteri_id: int, tutar_kurus: int, vade_ay: int) -> dict:
+        return self.sim.ziyaretci_olayi("KREDI_BASVUR", {"musteri_id": musteri_id, "tutar_kurus": tutar_kurus, "vade_ay": vade_ay})
+
+    def kredi_kapat(self, musteri_id: int, kredi_id: int) -> dict:
+        return self.sim.ziyaretci_olayi("KREDI_KAPAT", {"musteri_id": musteri_id, "kredi_id": kredi_id})
+
+    def _kredi_basvur(self, zaman: int, veri: dict) -> dict:
+        return kredi.basvur(self.sim.motor, self.db, zaman, veri["musteri_id"], veri["tutar_kurus"], veri["vade_ay"])
+
+    def _kredi_kapat(self, zaman: int, veri: dict) -> dict:
+        return kredi.erken_kapat(self.sim.motor, self.db, zaman, veri["musteri_id"], veri["kredi_id"])
 
     # Vadesizden vadeli hesap açar; açılan hesabın kimliği ve işlem sonucu döner.
     def vadeli_ac(self, musteri_id: int, tutar_kurus: int, vade_gun: int) -> tuple[int, IslemSonucu]:

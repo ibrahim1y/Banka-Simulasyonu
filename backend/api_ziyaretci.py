@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 import doviz
 import ekstre
+import kredi  # Kredi notu, başvuru ve kredi özeti.
 import koruma
 import sorgular
 from api_panel import okuma_db, simulasyon
@@ -245,6 +246,37 @@ def get_ekstre(db=Depends(okuma_db), m: int = Depends(musteri)):
     if ozet is None:
         raise HTTPException(404, "Kredi kartı hesabı yok")
     return ozet
+
+
+# Kredi notu, açık ve kapanmış krediler, başvurular ve başvuru seçenekleri.
+@router.get("/ben/kredi")
+def get_kredi(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return kredi.kredi_ozeti(db, m, sorgular.simulasyon_zamani(db))
+
+
+# Başvurmadan önce sonucun ve ödeme planının önizlemesi; hiçbir şey kaydedilmez.
+@router.get("/ben/kredi/on-degerlendirme")
+def get_kredi_on_degerlendirme(tutar_kurus: int = Query(gt=0, le=EN_YUKSEK_TUTAR_KURUS), vade_ay: int = Query(gt=0, le=120),
+                               db=Depends(okuma_db), m: int = Depends(musteri)):
+    try:
+        return kredi.degerlendir(db, m, sorgular.simulasyon_zamani(db), tutar_kurus, vade_ay)
+    except GecersizIstek as hata:
+        raise HTTPException(422, str(hata)) from hata
+
+
+class KrediBasvuruIstegi(BaseModel):
+    tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    vade_ay: int = Field(gt=0, le=120)
+
+
+@router.post("/ben/kredi/basvuru", status_code=201)
+def post_kredi_basvuru(istek: KrediBasvuruIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _calistir(s.kredi_basvur, m, istek.tutar_kurus, istek.vade_ay)
+
+
+@router.post("/ben/kredi/{kredi_id}/kapat")
+def post_kredi_kapat(kredi_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _calistir(s.kredi_kapat, m, kredi_id)
 
 
 @router.post("/ben/kredi-karti-odeme")

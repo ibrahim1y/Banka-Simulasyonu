@@ -65,7 +65,9 @@ class SemaTestleri(unittest.TestCase):
              # Kredi kartı ekstreleri ve taksitler.
              "ekstreler", "taksitler",
              # Ziyaretçiye devredilmiş müşteriler.
-             "devralinan_musteriler"},
+             "devralinan_musteriler",
+             # Krediler, ödeme planları ve başvurular.
+             "krediler", "kredi_taksitleri", "kredi_basvurulari"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):
@@ -96,7 +98,7 @@ class SemaTestleri(unittest.TestCase):
         # Sürüm 4 de yeni türler yüzünden yükseltilemez; ikisi birlikte denenir.
         # Sürüm 5 ve 6 da yeni döviz işlem türleri yüzünden yükseltilemez.
         # Sürüm 7 de kredi kartı faizi işlem türleri yüzünden yükseltilemez.
-        for surum in (3, 4, 5, 6, 7):
+        for surum in (3, 4, 5, 6, 7, 8, 9):  # Sürüm 8 ve 9 da yükseltilemez.
             self.db.execute(f"PRAGMA user_version = {surum}")
             with self.assertRaises(veritabani.SemaSurumuHatasi):
                 veritabani.semayi_kur(self.db)

@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 9
+SEMA_SURUMU = 10
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -20,14 +20,17 @@ SEMA_SURUMU = 9
 # yükseltilemez, temel veritabanı yeniden üretilmelidir.
 # Sürüm 8 işlem türlerine kredi kartı faizi ve vergisini ekler; eski dosyalar yükseltilemez.
 # Sürüm 9 yalnızca devralinan_musteriler tablosunu ekler; sürüm 8 dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (8,)
+# Sürüm 10 kredi hesap türünü ve kredi işlem türlerini ekler; eski dosyalar yükseltilemez.
+YUKSELTILEBILIR_SURUMLER = ()
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
 # BIRIKIM, müşterinin kumbara hesabıdır.
 HESAP_TURLERI = ("VADESIZ", "KREDI_KARTI", "IS_YERI", "SISTEM", "BIRIKIM",
                  # Vadeli mevduat hesabı.
-                 "VADELI")
+                 "VADELI",
+                 # İhtiyaç kredisi hesabı; bakiyesi kalan anaparanın eksi halidir.
+                 "KREDI")
 # SANAL, kredi kartı hesabına bağlı ve yalnız internette geçen karttır.
 KART_TURLERI = ("BANKA", "KREDI", "SANAL")
 KART_DURUMLARI = ("AKTIF", "BLOKE")
@@ -39,7 +42,9 @@ ISLEM_TURLERI = ("ACILIS", "MAAS", "KART_HARCAMA", "HAVALE", "FATURA", "KIRA", "
                  # Döviz ve altın alış-satışının TL ayağı.
                  "DOVIZ_ALIS", "DOVIZ_SATIS",
                  # Kredi kartının ödenmeyen borcuna işlenen faiz ve faizin vergisi.
-                 "KART_FAIZI", "KART_VERGISI")
+                 "KART_FAIZI", "KART_VERGISI",
+                 # Kredinin vadesize yatırılması, taksitin anapara kısmı, faizi ve faizin vergisi.
+                 "KREDI_KULLANDIRIM", "KREDI_TAKSIT", "KREDI_FAIZI", "KREDI_VERGISI")
 # Müşterinin tutabileceği döviz ve kıymetli maden birimleri. XAU gram altındır.
 DOVIZ_BIRIMLERI = ("USD", "EUR", "XAU")
 # Vadeli hesabın durumları. BOZULDU, vadesinden önce kapatılan ve faiz almayan hesaptır.
@@ -400,6 +405,56 @@ CREATE TABLE IF NOT EXISTS devralinan_musteriler (
     musteri_id INTEGER PRIMARY KEY REFERENCES musteriler(id),
     zaman INTEGER NOT NULL
 );
+
+-- İhtiyaç kredileri. taksit_kurus ilk taksittir; ödeme planı kredi_taksitleri tablosundadır.
+CREATE TABLE IF NOT EXISTS krediler (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    hesap_id INTEGER NOT NULL UNIQUE REFERENCES hesaplar(id),
+    tutar_kurus INTEGER NOT NULL CHECK (tutar_kurus > 0),
+    vade_ay INTEGER NOT NULL CHECK (vade_ay > 0),
+    aylik_faiz_onbinde INTEGER NOT NULL CHECK (aylik_faiz_onbinde > 0),
+    taksit_kurus INTEGER NOT NULL CHECK (taksit_kurus > 0),
+    skor INTEGER NOT NULL,
+    baslangic INTEGER NOT NULL,
+    durum TEXT NOT NULL DEFAULT 'AKTIF' CHECK (durum IN ('AKTIF', 'KAPANDI')),
+    kapanis INTEGER,
+    kapama_faizi_kurus INTEGER NOT NULL DEFAULT 0,
+    kapama_vergisi_kurus INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS krediler_musteri ON krediler(musteri_id);
+
+-- Kredinin ödeme planı. vade, taksitin alınacağı günün başlangıcıdır. Erken kapamada ödenmemiş taksitler
+-- kapama anında ödenmiş ve erken_kapandi = 1 olarak işaretlenir.
+CREATE TABLE IF NOT EXISTS kredi_taksitleri (
+    kredi_id INTEGER NOT NULL REFERENCES krediler(id),
+    sira INTEGER NOT NULL,
+    vade INTEGER NOT NULL,
+    anapara_kurus INTEGER NOT NULL CHECK (anapara_kurus >= 0),
+    faiz_kurus INTEGER NOT NULL CHECK (faiz_kurus >= 0),
+    vergi_kurus INTEGER NOT NULL CHECK (vergi_kurus >= 0),
+    odeme_zamani INTEGER,
+    gecikme_faizi_kurus INTEGER NOT NULL DEFAULT 0,
+    gecikme_vergisi_kurus INTEGER NOT NULL DEFAULT 0,
+    erken_kapandi INTEGER NOT NULL DEFAULT 0 CHECK (erken_kapandi IN (0, 1)),
+    PRIMARY KEY (kredi_id, sira)
+);
+CREATE INDEX IF NOT EXISTS kredi_taksitleri_vade ON kredi_taksitleri(vade);
+
+-- Kredi başvuruları ve kararları. nedenler JSON metin listesidir.
+CREATE TABLE IF NOT EXISTS kredi_basvurulari (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    zaman INTEGER NOT NULL,
+    tutar_kurus INTEGER NOT NULL,
+    vade_ay INTEGER NOT NULL,
+    skor INTEGER NOT NULL,
+    karar TEXT NOT NULL CHECK (karar IN ('ONAY', 'KARSI_TEKLIF', 'RET')),
+    nedenler TEXT NOT NULL,
+    teklif_tutar_kurus INTEGER,
+    kredi_id INTEGER REFERENCES krediler(id)
+);
+CREATE INDEX IF NOT EXISTS kredi_basvurulari_musteri ON kredi_basvurulari(musteri_id);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

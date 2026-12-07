@@ -871,6 +871,11 @@ class Uygulayici:
             import serbest
             return serbest.maas_ode(self.motor, self.db, olay.zaman, m)
         # Vadesi gelen faturanın karşı tarafça ödenmesi; alınmış avans ödemeden geri alınır.
+        # Aylık maaş önerisi bildirimi.
+        if olay.tur == "SERBEST_MAAS_ONERI":
+            import serbest
+            serbest.maas_onerisi_bildir(self.db, olay.zaman, m)
+            return None
         if olay.tur == "SERBEST_FATURA_ODEME":
             import serbest
             return serbest.fatura_ode(self.motor, self.db, olay.zaman, olay.veri[0])

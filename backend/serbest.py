@@ -8,7 +8,8 @@
 # Maaş ödendikten sonra tampon 2 haftanın altına inecekse o ay maaş %20 düşük ödenir; havuz boşsa maaş ödenmez.
 # Maaş bir kredi değildir, müşterinin kendi parasının düzenli dağıtımıdır.
 #
-# Önerilen maaş, son tam takvim aylarındaki net iş gelirinin (vergi payı düşülmüş) en düşük %20'lik diliminden hesaplanır.
+# Önerilen maaş, son tam takvim aylarındaki net iş gelirinin (vergi payı düşülmüş) üçer aylık ortalamalarının en düşük
+# %20'lik diliminden hesaplanır.
 # Üç tam aydan az geçmiş varsa müşterinin beyan ettiği ortalama aylık gelirden tahmin edilir.
 import math
 import random
@@ -53,6 +54,11 @@ GELIR_DAGILIMI = 0.6
 MAAS_SAATI = 8
 SERBEST_GELIR_SIRA_ARALIGI = 7_000_000
 SERBEST_MAAS_SIRA_ARALIGI = 7_500_000
+# Ayın ilk günü maaş önerisi gözden geçirilir; öneri en az 3 aylık geçmişe dayanıyor ve mevcut maaştan
+# en az %10 farklıysa müşteriye bildirilir. Maaş kendiliğinden değiştirilmez.
+SERBEST_ONERI_SIRA_ARALIGI = 7_250_000
+ONERI_EN_AZ_AY = 3
+ONERI_FARK_ONBINDE = 1_000
 
 
 def haftalik(maas_kurus: int) -> int:
@@ -184,15 +190,38 @@ def onerilen_maas(db: sqlite3.Connection, musteri_id: int, simdi: int, beklenen_
     else:
         ilk = istanbul_saati(katilma[0]).strftime("%Y-%m")
         aylar = [a for a in aylar if a["ay"] > ilk]  # katıldığı ay tam değildir
-    netler = sorted(a["gelir_kurus"] - a["vergi_kurus"] for a in aylar)
+    netler = [a["gelir_kurus"] - a["vergi_kurus"] for a in aylar]
     if len(netler) >= 3:
-        taban = netler[math.floor(0.2 * (len(netler) - 1))]
-        dayanak = f"Son {len(netler)} ayın en düşük %20'lik dilimindeki net gelir"
+        # Tek tek aylar yerine üçer aylık ortalamalara bakılır; geliri hiç gelmeyen tek bir ay öneriyi
+        # sıfırlamaz, uzun geçmişte yine en zayıf dönemlere yakın bir tutar seçilir.
+        ortalamalar = sorted(sum(netler[i:i + 3]) // 3 for i in range(len(netler) - 2))
+        taban = ortalamalar[math.floor(0.2 * (len(ortalamalar) - 1))]
+        dayanak = f"Son {len(netler)} ayın üçer aylık ortalama net gelirlerinin en zayıf %20'lik dilimi"
     else:
         taban = beklenen_kurus * (10_000 - oran_onbinde) // 10_000 * 7 // 10
         dayanak = "Henüz 3 aylık geçmiş yok; beyan ettiğiniz gelirin vergi payı düşülmüş halinin %70'i"
     tutar = max(min(taban // (100 * TL) * (100 * TL), MAAS_ARALIGI_KURUS[1]), 0)
     return {"tutar_kurus": tutar, "dayanak": dayanak, "ay_sayisi": len(netler)}
+
+
+def maas_onerisi_bildir(db: sqlite3.Connection, zaman: int, musteri_id: int) -> None:
+    """Geçmişe dayanan öneri mevcut maaştan belirgin farklıysa bildirim gönderir."""
+    s = katilim(db, musteri_id)
+    if s is None or not s["aktif"]:
+        return
+    oneri = onerilen_maas(db, musteri_id, zaman, s["beklenen_gelir_kurus"], s["vergi_orani_onbinde"])
+    maas, tutar = s["maas_kurus"], oneri["tutar_kurus"]
+    if oneri["ay_sayisi"] < ONERI_EN_AZ_AY or tutar < MAAS_ARALIGI_KURUS[0]:
+        return
+    if abs(tutar - maas) * 10_000 < maas * ONERI_FARK_ONBINDE:
+        return
+    if tutar < maas:
+        mesaj = (f"Son {oneri['ay_sayisi']} ayın gelirine göre önerilen maaşınız {kurus_bicimle(tutar)}; şu anki "
+                 f"{kurus_bicimle(maas)} maaş tamponunuzu eritebilir. Serbest Çalışan sayfasından tek tıkla güncelleyebilirsiniz.")
+    else:
+        mesaj = (f"Gelirleriniz arttı: son {oneri['ay_sayisi']} aya göre maaşınızı {kurus_bicimle(tutar)} yapabilirsiniz "
+                 f"(şu an {kurus_bicimle(maas)}). Serbest Çalışan sayfasından tek tıkla güncelleyebilirsiniz.")
+    _bildir(db, musteri_id, zaman, mesaj)
 
 
 def ozet(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
@@ -430,6 +459,9 @@ def gunu_planla(db: sqlite3.Connection, tohum, gun_baslangici: int, rng_ureteci,
         rng: random.Random = rng_ureteci(tohum, "serbest", gun_baslangici, m)
         if yerel.day == s["maas_gunu"]:
             ekle_sahip(SERBEST_MAAS_SIRA_ARALIGI + m, MAAS_SAATI * SAAT, "SERBEST_MAAS", m)
+        # Ayın ilk günü maaş önerisi gözden geçirilir.
+        if yerel.day == 1:
+            ekle_sahip(SERBEST_ONERI_SIRA_ARALIGI + m, 9 * SAAT, "SERBEST_MAAS_ONERI", m)
         beklenen = s["beklenen_gelir_kurus"]
         if beklenen > 0 and yerel.weekday() < 5 and rng.random() < GELIR_OLASILIGI:
             ortalama = beklenen / (GELIR_OLASILIGI * 21.7)

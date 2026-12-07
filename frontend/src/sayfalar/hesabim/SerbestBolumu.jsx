@@ -112,7 +112,10 @@ function AyarFormu({ veri, guncelleme = false, onBasarili }) {
   // Beklenen gelir veya vergi oranı değiştirildiyse istemcide aynı formülle önerilen maaşı hesaplar.
   const beklenenKurus = tutariKurusaCevir(beklenenMetin);
   const oranOnbinde = yuzdeOnbindeCevir(vergiMetin);
-  const istemciTahmini = tahminKullan ? onerilenMaasTahmini(beklenenKurus, oranOnbinde) : null;
+  // En az 3 aylık geçmişe dayanan öneri varsa form alanları değişse de o gösterilir; beyana dayalı
+  // tahmin yalnızca geçmiş yokken kullanılır.
+  const gecmiseDayali = (veri.onerilen_maas?.ay_sayisi ?? 0) >= 3;
+  const istemciTahmini = tahminKullan && !gecmiseDayali ? onerilenMaasTahmini(beklenenKurus, oranOnbinde) : null;
   const oneriKurus = istemciTahmini ?? veri.onerilen_maas?.tutar_kurus ?? null;
   const oneriDayanak = istemciTahmini
     ? 'Beklenen aylık gelirin vergi sonrası %70’i (100 TL’ye yuvarlandı).'
@@ -388,6 +391,86 @@ function KatilimEkrani({ veri, onKatildi }) {
   );
 }
 
+// Önerilen maaşın ana ekrandaki kartı. Öneri mevcut maaştan farklıysa fark gösterilir ve maaş onayla tek
+// tıkla öneriye çekilir; yeni maaş ertesi günden geçerlidir.
+function OneriKarti({ veri, onGuncellendi }) {
+  const gizli = useGizli();
+  const [onayAcik, setOnayAcik] = useState(false);
+  const [bekliyor, setBekliyor] = useState(false);
+  const [hata, setHata] = useState(null);
+  const oneri = veri.onerilen_maas;
+  const maas = veri.ayar.maas_kurus;
+  if (!oneri) return null;
+  const [enAz, enCok] = veri.maas_araligi_kurus;
+  const uygulanabilir = oneri.tutar_kurus >= enAz && oneri.tutar_kurus <= enCok;
+  const farkYuzde = maas > 0 ? Math.round(((oneri.tutar_kurus - maas) / maas) * 100) : 0;
+  const gecmiseDayali = oneri.ay_sayisi >= 3;
+  const bicimle = (kurus) => gizliBicimle(gizli, kurusuBicimle(kurus));
+
+  let durumMetni;
+  if (!uygulanabilir) durumMetni = 'Gelir geçmişiniz henüz bir maaş önermek için yeterli değil.';
+  else if (Math.abs(farkYuzde) < 1) durumMetni = 'Maaşınız öneriyle uyumlu.';
+  else if (farkYuzde < 0)
+    durumMetni = `Öneri, şu anki maaşınızdan %${-farkYuzde} düşük; bu maaşla kötü aylarda tampon erir ve maaş düşük ödenebilir.`;
+  else durumMetni = `Gelirleriniz şu anki maaşınızdan %${farkYuzde} daha yüksek bir maaşı karşılıyor.`;
+
+  const uygula = async () => {
+    setBekliyor(true);
+    setHata(null);
+    try {
+      await apiGonder('/api/ben/serbest/ayar', { ...veri.ayar, maas_kurus: oneri.tutar_kurus });
+      setOnayAcik(false);
+      await onGuncellendi();
+    } catch (err) {
+      setHata(err.message);
+    } finally {
+      setBekliyor(false);
+    }
+  };
+
+  return (
+    <Kutu
+      baslik="Önerilen maaş"
+      sag={<span className="text-sm font-semibold tabular-nums">{uygulanabilir ? bicimle(oneri.tutar_kurus) : '—'}</span>}
+    >
+      <p className="text-sm text-slate-600 dark:text-slate-300">{oneri.dayanak}.</p>
+      <p
+        className={`mt-2 text-sm ${
+          uygulanabilir && farkYuzde <= -1 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-700 dark:text-slate-200'
+        }`}
+      >
+        {durumMetni}
+      </p>
+      {!gecmiseDayali && (
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          Üç tam aylık geçmiş oluşunca öneri gerçek gelirlerinize göre hesaplanır ve belirgin değişirse size bildirilir.
+        </p>
+      )}
+      {uygulanabilir && Math.abs(farkYuzde) >= 1 && (
+        <button type="button" className={`${ikincilDugme} mt-3`} onClick={() => setOnayAcik(true)}>
+          Maaşı {bicimle(oneri.tutar_kurus)} yap
+        </button>
+      )}
+      <OnayPenceresi
+        acik={onayAcik}
+        baslik="Maaşı öneriye göre güncelle"
+        aciklama="Yeni maaş yarından itibaren geçerli olur; diğer ayarlarınız değişmez."
+        ayrintilar={[
+          { etiket: 'Şu anki maaş', deger: bicimle(maas) },
+          { etiket: 'Yeni maaş', deger: bicimle(oneri.tutar_kurus) },
+        ]}
+        onaylaMetni="Maaşı güncelle"
+        bekliyor={bekliyor}
+        hata={hata}
+        onayla={uygula}
+        kapat={() => {
+          if (!bekliyor) setOnayAcik(false);
+        }}
+      />
+    </Kutu>
+  );
+}
+
 // Gelir Havuzu tampon göstergesi ve hedef durumu kartı.
 function TamponKarti({ veri }) {
   const durum = tamponDurumu(veri.tampon_hafta_onda, veri.tampon_hedef_hafta, veri.tampon_alt_hafta);
@@ -470,7 +553,8 @@ function KrediEtkisiKarti({ kredi }) {
             <dt className="text-slate-600 dark:text-slate-400">Düzenli gelir puanı</dt>
             <dd className="font-semibold tabular-nums">
               {gelir.puan} / {gelir.en_cok}
-              {nakit.puan_dusumu > 0 && (
+              {/* Düşüş yalnız gelir varken nota uygulanır; gelir yokken gösterilmez. */}
+              {nakit.puan_dusumu > 0 && notu.aylik_gelir_kurus > 0 && (
                 <span className="ml-2 text-xs font-semibold text-rose-700 dark:text-rose-400">−{nakit.puan_dusumu}</span>
               )}
             </dd>
@@ -1264,6 +1348,7 @@ export default function SerbestBolumu() {
               </Kutu>
             </div>
 
+            <OneriKarti veri={veri} onGuncellendi={hepsiniYenile} />
             <TamponKarti veri={veri} />
             <KrediEtkisiKarti kredi={kredi} />
             <AylikGrafikKarti aylar={veri.aylar} />

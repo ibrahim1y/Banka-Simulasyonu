@@ -822,6 +822,33 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.assertEqual((_ozet(yeniden.db), yeniden.db.execute("SELECT * FROM serbest_faturalar").fetchall()), once)
         self.sim = yeniden
 
+    # Üç tam aylık geçmiş oluşunca öneri gerçek gelirden hesaplanır; mevcut maaştan belirgin farklıysa ayın
+    # ilk günü bildirilir. Maaş kendiliğinden değişmez.
+    def test_serbest_maas_onerisi_bildirimi(self):
+        ayar = {"tur": "ICERIK_URETICISI", "vergi_orani_onbinde": 1_500, "maas_kurus": 100_000 * TL, "maas_gunu": 28,
+                "beklenen_gelir_kurus": 60_000 * TL}
+        self._gonder("/api/ben/serbest/ayar", ayar, 204)
+        self.assertEqual(self._al("/api/ben/serbest")["onerilen_maas"]["ay_sayisi"], 0)
+        self._serbest_gun_ilerle(125)
+        oz = self._al("/api/ben/serbest")
+        oneri = oz["onerilen_maas"]
+        self.assertGreaterEqual(oneri["ay_sayisi"], 3)
+        self.assertLess(oneri["tutar_kurus"], 100_000 * TL)
+        self.assertEqual(oneri["tutar_kurus"] % (100 * TL), 0)
+        self.assertEqual(oz["ayar"]["maas_kurus"], 100_000 * TL)  # maaş kendiliğinden değişmedi
+        # Bildirim ucu yalnız son 30 bildirimi verir; aradaki gelir ve maaş bildirimleri nedeniyle doğrudan tabloya bakılır.
+        bildirimler = [r[0] for r in self.sim.db.execute("SELECT mesaj FROM bildirimler WHERE musteri_id = ?", (self.ben["id"],))
+                       if "önerilen maaşınız" in r[0]]
+        self.assertGreaterEqual(len(bildirimler), 1)
+        # Öneri uygulanınca maaş güncellenir.
+        self._gonder("/api/ben/serbest/ayar", {**ayar, "maas_kurus": oneri["tutar_kurus"]}, 204)
+        self.assertEqual(self._al("/api/ben/serbest")["ayar"]["maas_kurus"], oneri["tutar_kurus"])
+
+        once = _ozet(self.sim.db), self.sim.db.execute("SELECT * FROM bildirimler ORDER BY id").fetchall()
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), yeniden.db.execute("SELECT * FROM bildirimler ORDER BY id").fetchall()), once)
+        self.sim = yeniden
+
     # Beyan edilen aylık gelire göre simülasyon iş geliri üretir; aynı günlükten aynı gelirler çıkar.
     def test_serbest_planlanan_gelir(self):
         ayar = {"tur": "ICERIK_URETICISI", "vergi_orani_onbinde": 1_500, "maas_kurus": 20_000 * TL, "maas_gunu": 15,

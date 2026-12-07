@@ -646,6 +646,15 @@ class Planlayici:
                 sahip, sayac = KUMBARA_FAIZ_SIRA_ARALIGI + k["musteri_id"], 0
                 ekle(10 * 60, "KUMBARA_FAIZ", k["musteri_id"], k["hesap_id"])
 
+        # Serbest çalışan programındaki müşterilerin iş gelirleri ve aylık maaşları.
+        import serbest
+
+        def ekle_sahip(yeni_sahip: int, saniye: int, tur: str, musteri_id: int, *veri) -> None:
+            nonlocal sahip, sayac
+            sahip, sayac = yeni_sahip, 0
+            ekle(saniye, tur, musteri_id, *veri)
+        serbest.gunu_planla(self.db, a.tohum, gun_baslangici, _rng, ekle_sahip)
+
         olaylar.sort(key=lambda o: o.anahtar)
         return olaylar
 
@@ -850,6 +859,17 @@ class Uygulayici:
             import kredi
             kredi.taksit_tahsil(self.motor, self.db, olay.zaman, olay.veri[0])
             return None
+        # Serbest çalışan programı: planlanan iş geliri ve aylık maaş.
+        if olay.tur == "SERBEST_GELIR":
+            import serbest
+            s = serbest.katilim(self.db, m)
+            if s is None or not s["aktif"]:
+                return None
+            kaynak_adi, tutar = olay.veri
+            return serbest.tahsil_et(self.motor, self.db, olay.zaman, m, kaynak_adi, tutar, "SIMULASYON")
+        if olay.tur == "SERBEST_MAAS":
+            import serbest
+            return serbest.maas_ode(self.motor, self.db, olay.zaman, m)
         raise ValueError(f"Bilinmeyen olay türü: {olay.tur}")
 
     # Geçen ayın ortalama gün sonu bakiyesine aylık faiz. Açılmadan önceki günlerde bakiye sıfır sayılır.

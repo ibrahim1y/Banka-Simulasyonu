@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 11
+SEMA_SURUMU = 12
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -22,7 +22,8 @@ SEMA_SURUMU = 11
 # Sürüm 9 yalnızca devralinan_musteriler tablosunu ekler; sürüm 8 dosyaları yükseltilebilir.
 # Sürüm 10 kredi hesap türünü ve kredi işlem türlerini ekler; eski dosyalar yükseltilemez.
 # Sürüm 11 yalnızca kart_limit_talepleri tablosunu ekler; sürüm 10 dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (10,)
+# Sürüm 12 yalnızca serbest çalışan programının tablolarını ekler; sürüm 10 ve 11 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (10, 11)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -470,6 +471,49 @@ CREATE TABLE IF NOT EXISTS kart_limit_talepleri (
     yeni_limit_kurus INTEGER
 );
 CREATE INDEX IF NOT EXISTS kart_limit_talepleri_musteri ON kart_limit_talepleri(musteri_id);
+
+-- Serbest çalışan programına katılan müşteriler. Gelirler havuz hesabına girer, vergi payı vergi hesabına
+-- ayrılır, maaş her ay maas_gunu'nde havuzdan vadesiz hesaba aktarılır. guncelleme, ayarın son değiştiği andır;
+-- planlama yeni ayarı ertesi günden itibaren kullanır.
+CREATE TABLE IF NOT EXISTS serbest_calisanlar (
+    musteri_id INTEGER PRIMARY KEY REFERENCES musteriler(id),
+    havuz_hesap_id INTEGER NOT NULL UNIQUE REFERENCES hesaplar(id),
+    vergi_hesap_id INTEGER NOT NULL UNIQUE REFERENCES hesaplar(id),
+    tur TEXT NOT NULL CHECK (tur IN ('ICERIK_URETICISI', 'SERBEST_MESLEK', 'HIZMET_IHRACATI')),
+    vergi_orani_onbinde INTEGER NOT NULL CHECK (vergi_orani_onbinde BETWEEN 0 AND 10000),
+    maas_kurus INTEGER NOT NULL CHECK (maas_kurus > 0),
+    maas_gunu INTEGER NOT NULL CHECK (maas_gunu BETWEEN 1 AND 28),
+    beklenen_gelir_kurus INTEGER NOT NULL CHECK (beklenen_gelir_kurus >= 0),
+    aktif INTEGER NOT NULL DEFAULT 1 CHECK (aktif IN (0, 1)),
+    katilma INTEGER NOT NULL,
+    guncelleme INTEGER NOT NULL
+);
+
+-- Havuza gelen iş gelirleri ve her birinden ayrılan vergi payı. elle = 1 ise gelir müşterinin kendisi
+-- tarafından kaydedilmiştir.
+CREATE TABLE IF NOT EXISTS serbest_tahsilatlar (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    zaman INTEGER NOT NULL,
+    islem_id INTEGER NOT NULL REFERENCES islemler(id),
+    kaynak_adi TEXT NOT NULL,
+    tutar_kurus INTEGER NOT NULL CHECK (tutar_kurus > 0),
+    vergi_payi_kurus INTEGER NOT NULL CHECK (vergi_payi_kurus >= 0),
+    elle INTEGER NOT NULL CHECK (elle IN (0, 1))
+);
+CREATE INDEX IF NOT EXISTS serbest_tahsilatlar_musteri ON serbest_tahsilatlar(musteri_id, zaman);
+
+-- Aylık maaş ödemeleri. DUSURULDU, tampon azaldığı için düşük ödenen; ODENMEDI, havuz boş olduğu için
+-- ödenemeyen maaştır.
+CREATE TABLE IF NOT EXISTS serbest_maaslar (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    zaman INTEGER NOT NULL,
+    istenen_kurus INTEGER NOT NULL CHECK (istenen_kurus > 0),
+    odenen_kurus INTEGER NOT NULL CHECK (odenen_kurus >= 0),
+    durum TEXT NOT NULL CHECK (durum IN ('TAM', 'DUSURULDU', 'ODENMEDI'))
+);
+CREATE INDEX IF NOT EXISTS serbest_maaslar_musteri ON serbest_maaslar(musteri_id, zaman);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

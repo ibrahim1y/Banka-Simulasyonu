@@ -671,6 +671,95 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.assertEqual((_ozet(yeniden.db), yeniden.db.execute("SELECT * FROM vadeli_hesaplar").fetchall()), once)
         self.sim = yeniden
 
+    # Serbest çalışan programı: katılma, vergi payının ayrılması, günlük sınır, aylık maaş, tamponun
+    # azalınca düşük maaş, ayrılma ve günlükten yeniden kurulumda aynı sonuç.
+    def _serbest_maas_gunu(self):
+        """2-10 gün sonrasından ayın 28'ini geçmeyen ilk gün ve o güne kalan gün sayısı."""
+        from para import istanbul_saati
+        for k in range(2, 11):
+            gun = istanbul_saati(int(self.saat.zaman) + k * GUN).day
+            if gun <= 28:
+                return gun, k
+
+    def _serbest_gun_ilerle(self, gun_sayisi):
+        self.saat.zaman += gun_sayisi * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+
+    def test_serbest_calisan_programi(self):
+        oz = self._al("/api/ben/serbest")
+        self.assertFalse(oz["katildi"])
+        # Katılmamış müşteriye 40.000 TL beyan ve %20 pay varsayımıyla öneri: 40.000 * 0,8 * 0,7 = 22.400 TL.
+        self.assertEqual(oz["onerilen_maas"]["tutar_kurus"], 22_400 * TL)
+        self._gonder("/api/ben/serbest/tahsilat", {"kaynak_adi": "Proje", "tutar_kurus": 1_000 * TL}, 422)
+        maas_gunu, kalan = self._serbest_maas_gunu()
+        ayar = {"tur": "SERBEST_MESLEK", "vergi_orani_onbinde": 2_000, "maas_kurus": 30_000 * TL, "maas_gunu": maas_gunu,
+                "beklenen_gelir_kurus": 0}
+        self._gonder("/api/ben/serbest/ayar", {**ayar, "vergi_orani_onbinde": 100}, 422)
+        self._gonder("/api/ben/serbest/ayar", {**ayar, "maas_kurus": 500 * TL}, 422)
+        self._gonder("/api/ben/serbest/ayar", {**ayar, "maas_gunu": 29}, 422)
+        self._gonder("/api/ben/serbest/ayar", ayar, 204)
+        oz = self._al("/api/ben/serbest")
+        self.assertTrue(oz["katildi"] and oz["aktif"])
+        havuz, vergi = oz["havuz"]["hesap_id"], oz["vergi"]["hesap_id"]
+
+        # 100.000 TL'lik gelirin %20'si vergi kumbarasına ayrılır; günde en fazla 5 elle kayıt.
+        self.assertEqual(self._gonder("/api/ben/serbest/tahsilat",
+                                      {"kaynak_adi": "Ajans proje ödemesi", "tutar_kurus": 100_000 * TL})["karar"], "ONAY")
+        self.assertEqual((self._bakiye(havuz), self._bakiye(vergi)), (80_000 * TL, 20_000 * TL))
+        for _ in range(4):
+            self._gonder("/api/ben/serbest/tahsilat", {"kaynak_adi": "Küçük iş", "tutar_kurus": 100 * TL})
+        self._gonder("/api/ben/serbest/tahsilat", {"kaynak_adi": "Küçük iş", "tutar_kurus": 100 * TL}, 422)
+        self.assertEqual(self._bakiye(havuz), 80_320 * TL)
+        self.assertEqual(self._al("/api/ben/serbest")["tampon_hafta_onda"], 80_320 * TL * 10 // (30_000 * TL * 12 // 52))
+
+        # Maaş gününde havuzdan vadesize tam maaş aktarılır.
+        vadesiz = self._bakiye(self.vadesiz["id"])
+        self._serbest_gun_ilerle(kalan + 1)
+        self.assertEqual(self._bakiye(self.vadesiz["id"]) - vadesiz, 30_000 * TL)
+        self.assertEqual(self._bakiye(havuz), 50_320 * TL)
+        self.assertEqual(self._al("/api/ben/serbest")["son_maaslar"][0]["durum"], "TAM")
+
+        # Tampon 2 haftanın altına inecekse maaş %20 düşük ödenir.
+        self._gonder("/api/ben/serbest/aktar", {"yon": "HAVUZDAN", "tutar_kurus": 10_320 * TL})
+        self.assertEqual(self._gonder("/api/ben/serbest/aktar", {"yon": "VERGIDEN", "tutar_kurus": 30_000 * TL})["karar"],
+                         "RET")
+        self._serbest_gun_ilerle(31)
+        maas = self._al("/api/ben/serbest")["son_maaslar"][0]
+        self.assertEqual((maas["durum"], maas["odenen_kurus"]), ("DUSURULDU", 24_000 * TL))
+        self.assertEqual(self._bakiye(havuz), 16_000 * TL)
+
+        # Ayrılınca kalan para vadesize döner, planlama durur.
+        self._gonder("/api/ben/serbest/ayril", None, 204)
+        self.assertEqual(self.sim.db.execute(
+            "SELECT SUM(tutar_kurus) FROM islemler WHERE alan_hesap_id = ? AND aciklama LIKE '%kapanış aktarımı'",
+            (self.vadesiz["id"],)).fetchone()[0], 36_080 * TL)  # havuzda 16.000, kumbarada 20.080 TL
+        self.assertEqual((self._bakiye(havuz), self._bakiye(vergi)), (0, 0))
+        self.assertFalse(self._al("/api/ben/serbest")["aktif"])
+        self._gonder("/api/ben/serbest/aktar", {"yon": "HAVUZA", "tutar_kurus": 10 * TL}, 422)
+
+        once = _ozet(self.sim.db), self.sim.db.execute("SELECT * FROM serbest_maaslar").fetchall()
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), yeniden.db.execute("SELECT * FROM serbest_maaslar").fetchall()), once)
+        self.sim = yeniden
+
+    # Beyan edilen aylık gelire göre simülasyon iş geliri üretir; aynı günlükten aynı gelirler çıkar.
+    def test_serbest_planlanan_gelir(self):
+        ayar = {"tur": "ICERIK_URETICISI", "vergi_orani_onbinde": 1_500, "maas_kurus": 20_000 * TL, "maas_gunu": 15,
+                "beklenen_gelir_kurus": 60_000 * TL}
+        self._gonder("/api/ben/serbest/ayar", ayar, 204)
+        self._serbest_gun_ilerle(60)
+        tahsilatlar = self.sim.db.execute("SELECT tutar_kurus, vergi_payi_kurus, elle FROM serbest_tahsilatlar").fetchall()
+        self.assertGreater(len(tahsilatlar), 0)
+        for tutar, pay, elle in tahsilatlar:
+            self.assertEqual((pay, elle), (tutar * 1_500 // 10_000, 0))
+        oz = self._al("/api/ben/serbest")
+        self.assertEqual(sum(a["gelir_kurus"] for a in oz["aylar"]), sum(t[0] for t in tahsilatlar))
+        self.assertGreaterEqual(len(oz["son_maaslar"]), 1)
+        once = _ozet(self.sim.db), self.sim.db.execute("SELECT * FROM serbest_tahsilatlar").fetchall()
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), yeniden.db.execute("SELECT * FROM serbest_tahsilatlar").fetchall()), once)
+        self.sim = yeniden
+
 
     # Sanal kart yalnız internette geçer, dondurulamaz, silinince yenisi alınabilir.
     def test_sanal_kart(self):

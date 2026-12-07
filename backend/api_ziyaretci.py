@@ -10,6 +10,7 @@ import ekstre
 import kart_limiti  # Kredi kartı limit talepleri.
 import kredi  # Kredi notu, başvuru ve kredi özeti.
 import koruma
+import serbest  # Serbest çalışan programı.
 import sorgular
 from api_panel import okuma_db, simulasyon
 from isimler import HAVALE_ACIKLAMALARI
@@ -96,6 +97,25 @@ class KumbaraAktarimIstegi(BaseModel):
     yon: Literal["YATIR", "CEK"]
     tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
 
+
+
+# Serbest çalışan programı istekleri. Sınırların ayrıntısı serbest.py'de denetlenir.
+class SerbestAyarIstegi(BaseModel):
+    tur: Literal["ICERIK_URETICISI", "SERBEST_MESLEK", "HIZMET_IHRACATI"]
+    vergi_orani_onbinde: int = Field(ge=0, le=10_000)
+    maas_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    maas_gunu: int = Field(ge=1, le=28)
+    beklenen_gelir_kurus: int = Field(ge=0, le=EN_YUKSEK_TUTAR_KURUS)
+
+
+class SerbestTahsilatIstegi(BaseModel):
+    kaynak_adi: str = Field(min_length=1, max_length=60)
+    tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+
+
+class SerbestAktarimIstegi(BaseModel):
+    yon: Literal["HAVUZA", "HAVUZDAN", "VERGIDEN"]
+    tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
 
 # Bir veya birden çok hesaptan para isteme; kendisi_dahil ise toplam isteyenle birlikte bölünür.
 class ParaIstegi(BaseModel):
@@ -255,6 +275,33 @@ def get_ekstre(db=Depends(okuma_db), m: int = Depends(musteri)):
 def get_kredi(db=Depends(okuma_db), m: int = Depends(musteri)):
     return kredi.kredi_ozeti(db, m, sorgular.simulasyon_zamani(db))
 
+
+
+# Serbest çalışan programının özeti: havuz, vergi kumbarası, tampon, maaş ve aylık gelir.
+@router.get("/ben/serbest")
+def get_serbest(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return serbest.ozet(db, m, sorgular.simulasyon_zamani(db))
+
+
+@router.post("/ben/serbest/ayar", status_code=204)
+def post_serbest_ayar(istek: SerbestAyarIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.serbest_ayar, m, istek.tur, istek.vergi_orani_onbinde, istek.maas_kurus, istek.maas_gunu,
+              istek.beklenen_gelir_kurus)
+
+
+@router.post("/ben/serbest/tahsilat")
+def post_serbest_tahsilat(istek: SerbestTahsilatIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _sonuc(_calistir(s.serbest_tahsilat, m, istek.kaynak_adi, istek.tutar_kurus))
+
+
+@router.post("/ben/serbest/aktar")
+def post_serbest_aktar(istek: SerbestAktarimIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _sonuc(_calistir(s.serbest_aktar, m, istek.yon, istek.tutar_kurus))
+
+
+@router.post("/ben/serbest/ayril", status_code=204)
+def post_serbest_ayril(m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.serbest_ayril, m)
 
 # Kredi kartı limiti, artış uygunluğu ve geçmiş talepler.
 @router.get("/ben/kredi-karti/limit")

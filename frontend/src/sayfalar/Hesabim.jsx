@@ -54,6 +54,8 @@ const BOLUMLER = [
   { yol: '/birikim', ad: 'Birikim', cizim: 'M12 3v18M5 10l7-7 7 7' },
   // Kredi notu ve ihtiyaç kredisi bölümü menü öğesi.
   { yol: '/krediler', ad: 'Krediler', cizim: 'M3 7h18v10H3zM12 12a2 2 0 1 0 0 .01M6 12h.01M18 12h.01' },
+  // Serbest çalışan programı menü öğesi.
+  { yol: '/serbest', ad: 'Serbest Çalışan', cizim: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16' },
   { yol: '/doviz', ad: 'Döviz ve Altın', cizim: 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6' },
   { yol: '/guvenlik', ad: 'Güvenlik', cizim: 'M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6z' },
 ];

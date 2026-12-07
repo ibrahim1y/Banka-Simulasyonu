@@ -69,7 +69,9 @@ class SemaTestleri(unittest.TestCase):
              # Krediler, ödeme planları ve başvurular.
              "krediler", "kredi_taksitleri", "kredi_basvurulari",
              # Kredi kartı limit talepleri.
-             "kart_limit_talepleri"},
+             "kart_limit_talepleri",
+             # Serbest çalışan programı tabloları.
+             "serbest_calisanlar", "serbest_tahsilatlar", "serbest_maaslar"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):

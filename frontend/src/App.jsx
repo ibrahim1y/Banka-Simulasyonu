@@ -20,6 +20,8 @@ import OdemelerBolumu from './sayfalar/hesabim/OdemelerBolumu.jsx';
 import BirikimBolumu from './sayfalar/hesabim/BirikimBolumu.jsx';
 // Kredi notu ve ihtiyaç kredisi bölümü içe aktarılır.
 import KredilerBolumu from './sayfalar/hesabim/KredilerBolumu.jsx';
+// Serbest çalışan programı bölümü.
+import SerbestBolumu from './sayfalar/hesabim/SerbestBolumu.jsx';
 import DovizBolumu from './sayfalar/hesabim/DovizBolumu.jsx';
 import GuvenlikBolumu from './sayfalar/hesabim/GuvenlikBolumu.jsx';
 import SayfaBulunamadi from './sayfalar/SayfaBulunamadi.jsx';
@@ -143,6 +145,8 @@ export default function App() {
           <Route path="birikim" element={<BirikimBolumu />} />
           {/* Kredi notu ve ihtiyaç kredisi rotası. */}
           <Route path="krediler" element={<KredilerBolumu />} />
+          {/* Gelir Havuzu, aylık maaş ve vergi kumbarası. */}
+          <Route path="serbest" element={<SerbestBolumu />} />
           <Route path="doviz" element={<DovizBolumu />} />
           <Route path="guvenlik" element={<GuvenlikBolumu />} />
         </Route>

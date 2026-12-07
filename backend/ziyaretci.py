@@ -23,6 +23,7 @@ import doviz
 import ekstre
 import kart_limiti  # Kredi kartı limit talepleri.
 import kredi  # İhtiyaç kredisi başvurusu ve erken kapama.
+import serbest  # Serbest çalışan programı.
 from simulasyon import Simulasyon
 from uretici import (_agirlikli, _ay_ekle, _rng, acik_sistem_hesabi, hesap_ac, istegi_ode, istegi_reddet, kart_ekle,
                      sistem_hesabi, vadeli_kapat)
@@ -162,6 +163,11 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("KREDI_KAPAT", self._kredi_kapat)
         # Kredi kartı limit artırma ve azaltma talebi.
         sim.ziyaretci_olayi_tanimla("KART_LIMIT_TALEBI", self._kart_limit_talebi)
+        # Serbest çalışan programı: katılma/ayar, elle gelir kaydı, havuz aktarımları, ayrılma.
+        sim.ziyaretci_olayi_tanimla("SERBEST_AYAR", self._serbest_ayar)
+        sim.ziyaretci_olayi_tanimla("SERBEST_TAHSILAT", self._serbest_tahsilat)
+        sim.ziyaretci_olayi_tanimla("SERBEST_AKTAR", self._serbest_aktar)
+        sim.ziyaretci_olayi_tanimla("SERBEST_AYRIL", self._serbest_ayril)
         sim.ziyaretci_olayi_tanimla("VADELI_BOZ", self._vadeli_boz)
         # Sanal kart açma ve silme.
         sim.ziyaretci_olayi_tanimla("SANAL_KART_AC", self._sanal_kart_ac)
@@ -336,6 +342,102 @@ class ZiyaretciServisi:
 
     def _kart_limit_talebi(self, zaman: int, veri: dict) -> dict:
         return kart_limiti.talep_et(self.db, zaman, veri["musteri_id"], veri["yeni_limit_kurus"])
+
+    # ---------- serbest çalışan programı ----------
+    # Programa katılır ya da ayarı değiştirir. İlk katılımda Gelir Havuzu ve Vergi ve Prim Kumbarası açılır;
+    # yeniden katılımda eski hesaplar kullanılır.
+    def serbest_ayar(self, musteri_id: int, tur: str, vergi_orani_onbinde: int, maas_kurus: int, maas_gunu: int,
+                     beklenen_gelir_kurus: int) -> None:
+        self.sim.ziyaretci_olayi("SERBEST_AYAR", {
+            "musteri_id": musteri_id, "tur": tur, "vergi_orani_onbinde": vergi_orani_onbinde, "maas_kurus": maas_kurus,
+            "maas_gunu": maas_gunu, "beklenen_gelir_kurus": beklenen_gelir_kurus})
+
+    # Müşterinin bir iş gelirini kendisinin kaydetmesi (ör. bir müşterisinden ödeme alması).
+    def serbest_tahsilat(self, musteri_id: int, kaynak_adi: str, tutar_kurus: int) -> IslemSonucu:
+        return self.sim.ziyaretci_olayi("SERBEST_TAHSILAT", {"musteri_id": musteri_id, "kaynak_adi": kaynak_adi.strip(),
+                                                             "tutar_kurus": tutar_kurus})
+
+    # yon HAVUZA ise vadesizden havuza, HAVUZDAN ise havuzdan vadesize, VERGIDEN ise vergi kumbarasından
+    # vadesize aktarır.
+    def serbest_aktar(self, musteri_id: int, yon: str, tutar_kurus: int) -> IslemSonucu:
+        return self.sim.ziyaretci_olayi("SERBEST_AKTAR", {"musteri_id": musteri_id, "yon": yon, "tutar_kurus": tutar_kurus})
+
+    # Programdan ayrılır; havuz ve kumbaradaki para vadesiz hesaba aktarılır.
+    def serbest_ayril(self, musteri_id: int) -> None:
+        self.sim.ziyaretci_olayi("SERBEST_AYRIL", {"musteri_id": musteri_id})
+
+    def _serbest_ayar(self, zaman: int, veri: dict) -> None:
+        serbest.ayar_denetimi(veri)
+        m = veri["musteri_id"]
+        degerler = (veri["tur"], veri["vergi_orani_onbinde"], veri["maas_kurus"], veri["maas_gunu"],
+                    veri["beklenen_gelir_kurus"])
+        eski = self.db.execute("SELECT aktif FROM serbest_calisanlar WHERE musteri_id = ?", (m,)).fetchone()
+        with self.db:
+            if eski is None:
+                havuz = hesap_ac(self.db, "BIRIKIM", "Gelir Havuzu", "MUSTERI", zaman, m, 0)
+                vergi = hesap_ac(self.db, "BIRIKIM", "Vergi ve Prim Kumbarası", "MUSTERI", zaman, m, 0)
+                self.db.execute("INSERT INTO serbest_calisanlar (musteri_id, havuz_hesap_id, vergi_hesap_id, tur,"
+                                " vergi_orani_onbinde, maas_kurus, maas_gunu, beklenen_gelir_kurus, aktif, katilma, guncelleme)"
+                                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)", (m, havuz, vergi, *degerler, zaman, zaman))
+            else:
+                # Ayrılıp yeniden katılan müşterinin katılma anı yenilenir; önerilen maaş yeni dönemden hesaplanır.
+                self.db.execute("UPDATE serbest_calisanlar SET tur = ?, vergi_orani_onbinde = ?, maas_kurus = ?,"
+                                " maas_gunu = ?, beklenen_gelir_kurus = ?, aktif = 1, guncelleme = ?,"
+                                " katilma = CASE WHEN aktif = 1 THEN katilma ELSE ? END WHERE musteri_id = ?",
+                                (*degerler, zaman, zaman, m))
+            if eski is None or not eski["aktif"]:
+                mesaj = (f"Serbest çalışan programına katıldınız. Gelirleriniz Gelir Havuzu'nda toplanacak, her ayın "
+                         f"{veri['maas_gunu']}. günü {kurus_bicimle(veri['maas_kurus'])} maaş olarak hesabınıza aktarılacak.")
+            else:
+                mesaj = "Serbest çalışan ayarlarınız güncellendi; yeni ayarlar yarından itibaren geçerli."
+            self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)", (m, zaman, mesaj))
+
+    def _serbest_katilim(self, musteri_id: int):
+        s = serbest.katilim(self.db, musteri_id)
+        if s is None or not s["aktif"]:
+            raise GecersizIstek("Serbest çalışan programına katılmadınız")
+        return s
+
+    def _serbest_tahsilat(self, zaman: int, veri: dict) -> IslemSonucu:
+        m, ad, tutar = veri["musteri_id"], veri["kaynak_adi"], veri["tutar_kurus"]
+        self._serbest_katilim(m)
+        if not 1 <= len(ad) <= 60:
+            raise GecersizIstek("Ödemenin kaynağı 1 ile 60 karakter arasında olmalı")
+        if not serbest.TAHSILAT_ARALIGI_KURUS[0] <= tutar <= serbest.TAHSILAT_ARALIGI_KURUS[1]:
+            raise GecersizIstek(f"Tutar {kurus_bicimle(serbest.TAHSILAT_ARALIGI_KURUS[0])} ile "
+                                f"{kurus_bicimle(serbest.TAHSILAT_ARALIGI_KURUS[1])} arasında olmalı")
+        gun_basi = int(istanbul_saati(zaman).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        bugun = self.db.execute("SELECT COUNT(*) FROM serbest_tahsilatlar WHERE musteri_id = ? AND elle = 1 AND zaman >= ?",
+                                (m, gun_basi)).fetchone()[0]
+        if bugun >= serbest.GUNLUK_EN_FAZLA_TAHSILAT:
+            raise GecersizIstek(f"Bir günde en fazla {serbest.GUNLUK_EN_FAZLA_TAHSILAT} ödeme kaydedebilirsiniz")
+        return serbest.tahsil_et(self.sim.motor, self.db, zaman, m, ad, tutar, "ZIYARETCI")
+
+    def _serbest_aktar(self, zaman: int, veri: dict) -> IslemSonucu:
+        m, yon, tutar = veri["musteri_id"], veri["yon"], veri["tutar_kurus"]
+        s = self._serbest_katilim(m)
+        vadesiz = self._vadesiz(m)
+        yonler = {"HAVUZA": (vadesiz, s["havuz_hesap_id"], "Gelir Havuzu'na aktarım"),
+                  "HAVUZDAN": (s["havuz_hesap_id"], vadesiz, "Gelir Havuzu'ndan çekim"),
+                  "VERGIDEN": (s["vergi_hesap_id"], vadesiz, "Vergi ve Prim Kumbarası'ndan çekim")}
+        if yon not in yonler:
+            raise GecersizIstek("Geçersiz aktarım yönü")
+        gonderen, alan, aciklama = yonler[yon]
+        return self.sim.motor.isle(IslemIstegi(zaman, "KUMBARA", "ZIYARETCI", gonderen, alan, tutar, aciklama, musteri_id=m))
+
+    def _serbest_ayril(self, zaman: int, veri: dict) -> None:
+        m = veri["musteri_id"]
+        s = self._serbest_katilim(m)
+        vadesiz = self._vadesiz(m)
+        for hesap_id, bakiye, aciklama in ((s["havuz_hesap_id"], s["havuz_kurus"], "Gelir Havuzu kapanış aktarımı"),
+                                           (s["vergi_hesap_id"], s["vergi_kurus"], "Vergi ve Prim Kumbarası kapanış aktarımı")):
+            if bakiye > 0:
+                self.sim.motor.isle(IslemIstegi(zaman, "KUMBARA", "ZIYARETCI", hesap_id, vadesiz, bakiye, aciklama,
+                                                musteri_id=m))
+        with self.db:
+            self.db.execute("UPDATE serbest_calisanlar SET aktif = 0, guncelleme = ? WHERE musteri_id = ?", (zaman, m))
+            self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",
+                            (m, zaman, "Serbest çalışan programından ayrıldınız; havuzdaki para vadesiz hesabınıza aktarıldı."))
 
     def _kredi_basvur(self, zaman: int, veri: dict) -> dict:
         return kredi.basvur(self.sim.motor, self.db, zaman, veri["musteri_id"], veri["tutar_kurus"], veri["vade_ay"])

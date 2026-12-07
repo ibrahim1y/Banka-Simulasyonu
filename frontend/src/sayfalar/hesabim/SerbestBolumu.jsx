@@ -442,6 +442,58 @@ function TamponKarti({ veri }) {
   );
 }
 
+// Gelir Havuzu'nun kredi notuna etkisi. Havuza gelen net gelir kredi değerlendirmesinde gelir sayılır;
+// tampon zayıfsa ya da vergi kumbarası boşaltıldıysa düzenli gelir puanı düşer.
+function KrediEtkisiKarti({ kredi }) {
+  const gizli = useGizli();
+  const notu = kredi?.kredi_notu;
+  if (!notu?.nakit_akisi) return null;
+  const gelir = notu.bilesenler.find((b) => b.kod === 'GELIR');
+  const nakit = notu.nakit_akisi;
+  return (
+    <Kutu
+      baslik="Kredi notunuza etkisi"
+      sag={
+        <span className="text-sm font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+          Not {notu.skor} / {notu.en_cok}
+        </span>
+      }
+    >
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+        <div>
+          <dt className="text-slate-600 dark:text-slate-400">Kredide sayılan aylık gelir</dt>
+          <dd className="font-semibold tabular-nums">{gizliBicimle(gizli, kurusuBicimle(notu.aylik_gelir_kurus))}</dd>
+        </div>
+        {gelir && (
+          <div>
+            <dt className="text-slate-600 dark:text-slate-400">Düzenli gelir puanı</dt>
+            <dd className="font-semibold tabular-nums">
+              {gelir.puan} / {gelir.en_cok}
+              {nakit.puan_dusumu > 0 && (
+                <span className="ml-2 text-xs font-semibold text-rose-700 dark:text-rose-400">−{nakit.puan_dusumu}</span>
+              )}
+            </dd>
+          </div>
+        )}
+      </dl>
+      <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
+        Gelir Havuzu’na gelen gelir, vergi payı düşülerek kredi başvurularında gelir sayılır.
+      </p>
+      {nakit.notlar.length > 0 ? (
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-rose-700 dark:text-rose-400">
+          {nakit.notlar.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
+          Tamponunuz hedefte ve vergi payınız yerinde; havuzunuz notunuzu düşürmüyor.
+        </p>
+      )}
+    </Kutu>
+  );
+}
+
 // Son 6 ayın net gelir ve ödenen maaş karşılaştırma grafiği.
 function AylikGrafikKarti({ aylar }) {
   const r = useGrafikRenkleri();
@@ -921,7 +973,7 @@ function AyarlarKarti({ veri, onGuncellendi, onAyrildi }) {
 
 // Serbest Çalışan ana bölüm bileşeni.
 export default function SerbestBolumu() {
-  const { ben, yenile } = useOutletContext();
+  const { ben, kredi, yenile } = useOutletContext();
   const gizli = useGizli();
   const [veri, setVeri] = useState(null);
   const [yukleniyor, setYukleniyor] = useState(true);
@@ -1029,6 +1081,7 @@ export default function SerbestBolumu() {
             </div>
 
             <TamponKarti veri={veri} />
+            <KrediEtkisiKarti kredi={kredi} />
             <AylikGrafikKarti aylar={veri.aylar} />
             <HareketListeleri tahsilatlar={veri.son_tahsilatlar} maaslar={veri.son_maaslar} />
           </div>

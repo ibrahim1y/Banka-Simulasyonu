@@ -231,6 +231,52 @@ def ozet(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
     }
 
 
+# ---------- nakit akışı ve kredi notu ----------
+# Programdaki müşterinin kredi değerlendirmesi. Gelir Havuzu'na gelen iş geliri, vergi payı düşülerek
+# düzenli gelir sayılır; böylece maaş bordrosu olmayan müşteri de gelir kanıtlayabilir. Etkin üyede not, havuzun nasıl
+# yönetildiğine de bakar: tampon zayıfsa ya da vergi kumbarasında son üç ayda ayrılan payın yarısı bile kalmadıysa
+# düzenli gelir puanı düşer.
+NAKIT_PENCERESI_GUN = 93
+TAMPON_ZAYIF_CEZASI = 95  # tampon alt sınırın altında
+TAMPON_ORTA_CEZASI = 45  # tampon hedefin altında
+VERGI_CEZASI = 95
+VERGI_KORUMA_ONBINDE = 5_000  # ayrılan payın en az yarısı kumbarada durmalı
+
+
+def aylik_net_gelirler(db: sqlite3.Connection, musteri_id: int, bas: int, bit: int) -> dict[tuple[int, int], int]:
+    """(bas, bit] aralığında havuza gelen iş gelirinin vergi payı düşülmüş tutarı, takvim ayına göre."""
+    aylar: dict[tuple[int, int], int] = {}
+    for zaman, tutar, pay in db.execute("SELECT zaman, tutar_kurus, vergi_payi_kurus FROM serbest_tahsilatlar"
+                                        " WHERE musteri_id = ? AND zaman > ? AND zaman <= ?", (musteri_id, bas, bit)):
+        yerel = istanbul_saati(zaman)
+        aylar[(yerel.year, yerel.month)] = aylar.get((yerel.year, yerel.month), 0) + tutar - pay
+    return aylar
+
+
+def nakit_akisi(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict | None:
+    """Etkin üyenin tampon ve vergi kumbarası durumu ile düzenli gelir puanına uygulanacak düzeltme."""
+    s = katilim(db, musteri_id)
+    if s is None or not s["aktif"]:
+        return None
+    from islem_motoru import GUN
+    tampon = tampon_hafta_onda(s["havuz_kurus"], s["maas_kurus"])
+    ayrilan = db.execute("SELECT COALESCE(SUM(vergi_payi_kurus), 0) FROM serbest_tahsilatlar WHERE musteri_id = ?"
+                         " AND zaman > ? AND zaman <= ?", (musteri_id, simdi - NAKIT_PENCERESI_GUN * GUN, simdi)).fetchone()[0]
+    notlar, ceza = [], 0
+    if tampon < TAMPON_ALT_HAFTA * 10:
+        ceza += TAMPON_ZAYIF_CEZASI
+        notlar.append(f"Gelir Havuzu'ndaki tampon {TAMPON_ALT_HAFTA} haftalık maaşın altında.")
+    elif tampon < TAMPON_HEDEF_HAFTA * 10:
+        ceza += TAMPON_ORTA_CEZASI
+        notlar.append(f"Gelir Havuzu'ndaki tampon {TAMPON_HEDEF_HAFTA} haftalık hedefin altında.")
+    vergi_korunuyor = ayrilan == 0 or s["vergi_kurus"] * 10_000 >= ayrilan * VERGI_KORUMA_ONBINDE
+    if not vergi_korunuyor:
+        ceza += VERGI_CEZASI
+        notlar.append("Vergi ve Prim Kumbarası'nda son 3 ayda ayrılan payın yarısı bile kalmadı.")
+    return {"tampon_hafta_onda": tampon, "tampon_hedef_hafta": TAMPON_HEDEF_HAFTA, "vergi_bakiye_kurus": s["vergi_kurus"],
+            "son_uc_ay_vergi_payi_kurus": ayrilan, "vergi_korunuyor": vergi_korunuyor, "puan_dusumu": ceza, "notlar": notlar}
+
+
 # ---------- planlama ----------
 
 def gunu_planla(db: sqlite3.Connection, tohum, gun_baslangici: int, rng_ureteci, ekle_sahip) -> None:

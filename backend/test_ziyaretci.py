@@ -742,6 +742,38 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.assertEqual((_ozet(yeniden.db), yeniden.db.execute("SELECT * FROM serbest_maaslar").fetchall()), once)
         self.sim = yeniden
 
+    # Gelir Havuzu'na gelen net iş geliri kredi değerlendirmesinde gelir sayılır; tampon zayıflar ya da
+    # vergi kumbarası boşaltılırsa düzenli gelir puanı düşer.
+    def test_serbest_nakit_akisi_kredi_notu(self):
+        def gelir_bileseni():
+            notu = self._al("/api/ben/kredi")["kredi_notu"]
+            return notu, next(b for b in notu["bilesenler"] if b["kod"] == "GELIR")
+        notu, gelir = gelir_bileseni()
+        self.assertEqual((notu["aylik_gelir_kurus"], gelir["puan"], notu["nakit_akisi"]), (0, 0, None))
+        self._gonder("/api/ben/serbest/ayar", {"tur": "SERBEST_MESLEK", "vergi_orani_onbinde": 2_000, "maas_kurus": 30_000 * TL,
+                                               "maas_gunu": 28, "beklenen_gelir_kurus": 0}, 204)
+        self._gonder("/api/ben/serbest/tahsilat", {"kaynak_adi": "Ajans proje ödemesi", "tutar_kurus": 90_000 * TL})
+        notu, gelir = gelir_bileseni()
+        # 90.000 TL'den %20 vergi payı düşülür; üç aylık ortalama alınır.
+        self.assertEqual(notu["aylik_gelir_kurus"], 72_000 * TL // 3)
+        self.assertEqual((gelir["puan"], notu["nakit_akisi"]["puan_dusumu"]), (150, 0))
+        self.assertIn("Gelir Havuzu", gelir["aciklama"])
+
+        # Vergi kumbarasının yarısından fazlası çekilirse puan düşer.
+        self._gonder("/api/ben/serbest/aktar", {"yon": "VERGIDEN", "tutar_kurus": 10_000 * TL})
+        notu, gelir = gelir_bileseni()
+        self.assertEqual((gelir["puan"], notu["nakit_akisi"]["vergi_korunuyor"]), (55, False))
+        # Tampon 2 haftanın altına inince puan sıfıra kadar düşer.
+        self._gonder("/api/ben/serbest/aktar", {"yon": "HAVUZDAN", "tutar_kurus": 65_000 * TL})
+        notu, gelir = gelir_bileseni()
+        self.assertEqual((gelir["puan"], notu["nakit_akisi"]["puan_dusumu"]), (0, 190))
+        self.assertEqual(len(notu["nakit_akisi"]["notlar"]), 2)
+
+        # Programdan ayrılınca düzeltme kalkar, ama gelen gelir gelir sayılmaya devam eder.
+        self._gonder("/api/ben/serbest/ayril", None, 204)
+        notu, gelir = gelir_bileseni()
+        self.assertEqual((notu["nakit_akisi"], gelir["puan"], notu["aylik_gelir_kurus"]), (None, 150, 72_000 * TL // 3))
+
     # Beyan edilen aylık gelire göre simülasyon iş geliri üretir; aynı günlükten aynı gelirler çıkar.
     def test_serbest_planlanan_gelir(self):
         ayar = {"tur": "ICERIK_URETICISI", "vergi_orani_onbinde": 1_500, "maas_kurus": 20_000 * TL, "maas_gunu": 15,

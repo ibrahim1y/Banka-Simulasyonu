@@ -61,6 +61,10 @@ def aylik_gelir(db: sqlite3.Connection, musteri_id: int, simdi: int) -> tuple[in
             " AND zaman > ? AND zaman <= ?", (vadesiz["id"], simdi - 93 * GUN, simdi)):
         yerel = istanbul_saati(zaman)
         aylik[(yerel.year, yerel.month)] = aylik.get((yerel.year, yerel.month), 0) + tutar
+    # Serbest çalışan programında Gelir Havuzu'na gelen iş geliri de, vergi payı düşülerek, gelir sayılır.
+    import serbest
+    for ay, tutar in serbest.aylik_net_gelirler(db, musteri_id, simdi - 93 * GUN, simdi).items():
+        aylik[ay] = aylik.get(ay, 0) + tutar
     son_uc = sorted(aylik)[-3:]
     return sum(aylik[a] for a in son_uc) // 3, len(son_uc)
 
@@ -81,9 +85,15 @@ def kredi_notu(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
     bilesenler = []
 
     puan = (0, 150, 320, 475)[gelir_aylari]
-    bilesenler.append({"kod": "GELIR", "ad": "Düzenli gelir", "puan": puan, "en_cok": 475,
-                       "aciklama": f"Son 3 ayın {gelir_aylari} ayında hesabınıza maaş veya işletme geliri geldi."
-                       if gelir_aylari else "Son 3 ayda hesabınıza maaş veya işletme geliri gelmedi."})
+    aciklama = (f"Son 3 ayın {gelir_aylari} ayında hesabınıza maaş veya işletme geliri geldi."
+                if gelir_aylari else "Son 3 ayda hesabınıza maaş veya işletme geliri gelmedi.")
+    # Serbest çalışan programındaki müşteride düzenli gelir puanı havuzun yönetimine göre düşebilir.
+    import serbest
+    nakit = serbest.nakit_akisi(db, musteri_id, simdi)
+    if nakit is not None and gelir_aylari:
+        puan = max(puan - nakit["puan_dusumu"], 0)
+        aciklama = " ".join([aciklama.replace("hesabınıza", "hesabınıza veya Gelir Havuzu'nuza"), *nakit["notlar"]])
+    bilesenler.append({"kod": "GELIR", "ad": "Düzenli gelir", "puan": puan, "en_cok": 475, "aciklama": aciklama})
 
     # Ödeme geçmişi: son ödeme tarihi geçmiş ekstreler ve vadesi gelmiş kredi taksitleri.
     ozet = ekstre.ekstre_ozeti(db, musteri_id, simdi)
@@ -129,7 +139,7 @@ def kredi_notu(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
 
     skor = max(sum(b["puan"] for b in bilesenler), 1)
     return {"skor": skor, "etiket": not_araligi(skor)[1], "en_cok": NOT_EN_COK, "bilesenler": bilesenler,
-            "aylik_gelir_kurus": gelir, "mevcut_taksit_kurus": taksit}
+            "aylik_gelir_kurus": gelir, "mevcut_taksit_kurus": taksit, "nakit_akisi": nakit}
 
 
 # ---------- ödeme planı ----------

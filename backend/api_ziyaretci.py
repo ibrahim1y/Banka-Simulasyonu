@@ -117,6 +117,13 @@ class SerbestAktarimIstegi(BaseModel):
     yon: Literal["HAVUZA", "HAVUZDAN", "VERGIDEN"]
     tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
 
+
+# Kesilen fatura; vade_gun gün sonra ödenmesi beklenir.
+class SerbestFaturaIstegi(BaseModel):
+    karsi_taraf: str = Field(min_length=1, max_length=60)
+    tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    vade_gun: int = Field(ge=1, le=365)
+
 # Bir veya birden çok hesaptan para isteme; kendisi_dahil ise toplam isteyenle birlikte bölünür.
 class ParaIstegi(BaseModel):
     hesap_nolar: list[str] = Field(min_length=1, max_length=10)
@@ -302,6 +309,22 @@ def post_serbest_aktar(istek: SerbestAktarimIstegi, m: int = Depends(musteri), s
 @router.post("/ben/serbest/ayril", status_code=204)
 def post_serbest_ayril(m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     _calistir(s.serbest_ayril, m)
+
+
+# Fatura kaydı, iptali ve faturaya karşılık avans.
+@router.post("/ben/serbest/faturalar", status_code=201)
+def post_serbest_fatura(istek: SerbestFaturaIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return {"fatura_id": _calistir(s.serbest_fatura_ekle, m, istek.karsi_taraf, istek.tutar_kurus, istek.vade_gun)}
+
+
+@router.post("/ben/serbest/faturalar/{fatura_id}/iptal", status_code=204)
+def post_serbest_fatura_iptal(fatura_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.serbest_fatura_iptal, m, fatura_id)
+
+
+@router.post("/ben/serbest/faturalar/{fatura_id}/avans")
+def post_serbest_avans(fatura_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _calistir(s.serbest_avans, m, fatura_id)
 
 # Kredi kartı limiti, artış uygunluğu ve geçmiş talepler.
 @router.get("/ben/kredi-karti/limit")

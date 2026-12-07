@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ayEtiketi,
+  faturaDurumu,
   grafikVerisi,
   maasDurumEtiketi,
   onbindeYuzde,
@@ -43,5 +44,15 @@ describe('aylık grafik', () => {
     expect(grafikVerisi(aylar, false)).toEqual([{ ay: ayEtiketi('2026-11'), gelir: 80_000, maas: 30_000 }]);
     expect(grafikVerisi(aylar, true)[0].gelir).toBe(0);
     expect(maasDurumEtiketi('DUSURULDU')).toBe('Düşük ödendi');
+  });
+});
+
+// Fatura durumu etiketleri.
+describe('faturaDurumu', () => {
+  it('ödenen, iptal, avanslı ve bekleyen faturayı ayırır', () => {
+    expect(faturaDurumu({ durum: 'ODENDI', avans_kurus: 0 }).etiket).toBe('Ödendi');
+    expect(faturaDurumu({ durum: 'IPTAL', avans_kurus: 0 }).etiket).toBe('İptal edildi');
+    expect(faturaDurumu({ durum: 'BEKLIYOR', avans_kurus: 100 }).etiket).toBe('Avans alındı');
+    expect(faturaDurumu({ durum: 'BEKLIYOR', avans_kurus: 0 }).etiket).toBe('Ödeme bekleniyor');
   });
 });

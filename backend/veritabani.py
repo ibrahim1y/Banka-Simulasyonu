@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 12
+SEMA_SURUMU = 13
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -23,7 +23,8 @@ SEMA_SURUMU = 12
 # Sürüm 10 kredi hesap türünü ve kredi işlem türlerini ekler; eski dosyalar yükseltilemez.
 # Sürüm 11 yalnızca kart_limit_talepleri tablosunu ekler; sürüm 10 dosyaları yükseltilebilir.
 # Sürüm 12 yalnızca serbest çalışan programının tablolarını ekler; sürüm 10 ve 11 dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (10, 11)
+# Sürüm 13 yalnızca serbest_faturalar tablosunu ekler; sürüm 10, 11 ve 12 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (10, 11, 12)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -514,6 +515,23 @@ CREATE TABLE IF NOT EXISTS serbest_maaslar (
     durum TEXT NOT NULL CHECK (durum IN ('TAM', 'DUSURULDU', 'ODENMEDI'))
 );
 CREATE INDEX IF NOT EXISTS serbest_maaslar_musteri ON serbest_maaslar(musteri_id, zaman);
+
+-- Serbest çalışanın kestiği ve henüz tahsil edilmemiş faturalar. Fatura vadesinde karşı taraf öder; avans
+-- alınmışsa avans, ödemeden geri alınır. odeme_zamani ödendiği ya da iptal edildiği andır.
+CREATE TABLE IF NOT EXISTS serbest_faturalar (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    karsi_taraf TEXT NOT NULL,
+    tutar_kurus INTEGER NOT NULL CHECK (tutar_kurus > 0),
+    olusturma INTEGER NOT NULL,
+    vade INTEGER NOT NULL,
+    durum TEXT NOT NULL CHECK (durum IN ('BEKLIYOR', 'ODENDI', 'IPTAL')),
+    avans_kurus INTEGER NOT NULL DEFAULT 0 CHECK (avans_kurus >= 0),
+    komisyon_kurus INTEGER NOT NULL DEFAULT 0 CHECK (komisyon_kurus >= 0),
+    avans_zamani INTEGER,
+    odeme_zamani INTEGER
+);
+CREATE INDEX IF NOT EXISTS serbest_faturalar_musteri ON serbest_faturalar(musteri_id, durum);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

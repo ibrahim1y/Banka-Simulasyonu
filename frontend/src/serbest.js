@@ -66,3 +66,11 @@ export const grafikVerisi = (aylar, gizli) =>
 
 // Gizli kipte tutar yerine maske gösterir.
 export const tutarVeyaMaske = (bicimli, gizli) => (gizli ? MASKE : bicimli);
+
+// Faturanın durumu. Avans alınmış açık fatura ayrıca belirtilir.
+export const faturaDurumu = (fatura) => {
+  if (fatura.durum === 'ODENDI') return { etiket: 'Ödendi', renk: MAAS_DURUM_RENKLERI.TAM };
+  if (fatura.durum === 'IPTAL') return { etiket: 'İptal edildi', renk: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300' };
+  if (fatura.avans_kurus > 0) return { etiket: 'Avans alındı', renk: 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300' };
+  return { etiket: 'Ödeme bekleniyor', renk: MAAS_DURUM_RENKLERI.DUSURULDU };
+};

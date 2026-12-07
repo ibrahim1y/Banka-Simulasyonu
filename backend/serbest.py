@@ -200,7 +200,11 @@ def ozet(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
     sabitler = {"turler": turler, "kaynaklar": list(KAYNAKLAR), "tampon_hedef_hafta": TAMPON_HEDEF_HAFTA,
                 "tampon_alt_hafta": TAMPON_ALT_HAFTA, "dusuk_maas_onbinde": DUSUK_MAAS_ONBINDE,
                 "vergi_orani_araligi": list(VERGI_ORANI_ARALIGI), "maas_araligi_kurus": list(MAAS_ARALIGI_KURUS),
-                "tahsilat_araligi_kurus": list(TAHSILAT_ARALIGI_KURUS)}
+                "tahsilat_araligi_kurus": list(TAHSILAT_ARALIGI_KURUS),
+                # Fatura avansı sınırları.
+                "fatura": {"tutar_araligi_kurus": list(FATURA_ARALIGI_KURUS), "vade_araligi_gun": list(FATURA_VADE_ARALIGI_GUN),
+                           "aylik_komisyon_onbinde": AVANS_AYLIK_KOMISYON_ONBINDE, "en_az_kalan_gun": AVANS_EN_AZ_KALAN_GUN,
+                           "en_fazla_acik_avans": EN_FAZLA_ACIK_AVANS}}
     s = katilim(db, musteri_id)
     if s is None:
         return {"katildi": False, "aktif": False, **sabitler,
@@ -228,6 +232,7 @@ def ozet(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
         "aylar": aylik_ozet(db, musteri_id, simdi),
         "son_tahsilatlar": tahsilatlar,
         "son_maaslar": maaslar,
+        "faturalar": faturalar(db, musteri_id, simdi),
     }
 
 
@@ -277,6 +282,141 @@ def nakit_akisi(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict | N
             "son_uc_ay_vergi_payi_kurus": ayrilan, "vergi_korunuyor": vergi_korunuyor, "puan_dusumu": ceza, "notlar": notlar}
 
 
+# ---------- fatura avansı ----------
+# Müşteri kestiği ama henüz tahsil edilmemiş faturayı kaydeder. Vadesine en az 3 gün olan faturaya karşılık
+# tutarın bir kısmı avans olarak Gelir Havuzu'na yatırılır; komisyon avanstan peşin düşülür. Vade günü karşı taraf faturayı
+# öder: ödeme normal iş geliri gibi havuza girer, vergi payı ayrılır, ardından avansın tamamı havuzdan geri alınır.
+# Karşı taraf bazen birkaç gün geç öder; geç ödemede ek ücret alınmaz.
+#
+# Avans oranı en çok %70'tir ve vergi payı yüksekse düşer (avans + vergi payı faturanın %90'ını geçmez), böylece ödeme
+# geldiğinde hem vergi payı hem avans karşılanır. Açık avansların toplamı, kredide sayılan aylık gelirin 3 katını geçemez.
+# Komisyon ve oranlar kurgusaldır.
+FATURA_ARALIGI_KURUS = (1_000 * TL, 500_000 * TL)
+FATURA_VADE_ARALIGI_GUN = (7, 90)
+EN_FAZLA_ACIK_FATURA = 10
+AVANS_EN_FAZLA_ONBINDE = 7_000
+AVANS_GUVENLIK_PAYI_ONBINDE = 1_000
+AVANS_AYLIK_KOMISYON_ONBINDE = 250  # 30 gün için %2,5
+AVANS_EN_AZ_KALAN_GUN = 3
+AVANS_EN_AZ_KURUS = 1_000 * TL
+EN_FAZLA_ACIK_AVANS = 3
+AVANS_GELIR_CARPANI = 3
+AVANS_EN_AZ_NOT = 700
+AVANS_HESABI = "Fatura Avansları"
+FATURA_SAATI = 10
+FATURA_SIRA_ARALIGI = 8_000_000
+GEC_ODEME_OLASILIGI = 0.15
+GEC_ODEME_EN_FAZLA_GUN = 14
+
+
+def avans_orani_onbinde(vergi_orani_onbinde: int) -> int:
+    return min(AVANS_EN_FAZLA_ONBINDE, 10_000 - vergi_orani_onbinde - AVANS_GUVENLIK_PAYI_ONBINDE)
+
+
+def _acik_avanslar(db: sqlite3.Connection, musteri_id: int) -> tuple[int, int]:
+    return tuple(db.execute("SELECT COUNT(*), COALESCE(SUM(avans_kurus), 0) FROM serbest_faturalar WHERE musteri_id = ?"
+                            " AND durum = 'BEKLIYOR' AND avans_kurus > 0", (musteri_id,)).fetchone())
+
+
+def avans_degerlendir(db: sqlite3.Connection, musteri_id: int, simdi: int, fatura) -> dict:
+    """Faturaya verilebilecek avansı ve komisyonu hesaplar; verilemiyorsa nedenleri döner."""
+    import kredi
+    from islem_motoru import GUN
+    s = katilim(db, musteri_id)
+    nedenler = []
+    kalan_gun = max(math.ceil((fatura["vade"] - simdi) / GUN), 0)
+    if s is None or not s["aktif"]:
+        nedenler.append("Serbest çalışan programına katılmadınız.")
+    if fatura["durum"] != "BEKLIYOR":
+        nedenler.append("Fatura artık açık değil.")
+    elif fatura["avans_kurus"] > 0:
+        nedenler.append("Bu faturaya zaten avans alındı.")
+    if kalan_gun < AVANS_EN_AZ_KALAN_GUN:
+        nedenler.append(f"Vadesine en az {AVANS_EN_AZ_KALAN_GUN} gün olan faturaya avans verilir.")
+    avans = 0
+    if not nedenler:
+        notu = kredi.kredi_notu(db, musteri_id, simdi)
+        adet, toplam = _acik_avanslar(db, musteri_id)
+        if notu["skor"] < AVANS_EN_AZ_NOT:
+            nedenler.append(f"Kredi notunuz ({notu['skor']}) fatura avansı için yeterli değil; en az {AVANS_EN_AZ_NOT} gerekir.")
+        if notu["aylik_gelir_kurus"] == 0:
+            nedenler.append("Son 3 ayda Gelir Havuzu'na veya hesabınıza gelir gelmedi.")
+        if adet >= EN_FAZLA_ACIK_AVANS:
+            nedenler.append(f"Aynı anda en fazla {EN_FAZLA_ACIK_AVANS} açık avansınız olabilir.")
+        if not nedenler:
+            avans = fatura["tutar_kurus"] * avans_orani_onbinde(s["vergi_orani_onbinde"]) // 10_000
+            avans = min(avans, notu["aylik_gelir_kurus"] * AVANS_GELIR_CARPANI - toplam)
+            avans -= avans % (100 * TL)
+            if avans < AVANS_EN_AZ_KURUS:
+                nedenler.append(f"Açık avanslarınız gelirinize göre yüksek; en az {kurus_bicimle(AVANS_EN_AZ_KURUS)} "
+                                "avans verilebilmeli.")
+                avans = 0
+    komisyon = avans * AVANS_AYLIK_KOMISYON_ONBINDE * kalan_gun // (10_000 * 30)
+    return {"uygun": not nedenler, "nedenler": nedenler, "avans_kurus": avans, "komisyon_kurus": komisyon,
+            "net_kurus": avans - komisyon, "kalan_gun": kalan_gun,
+            "oran_onbinde": avans_orani_onbinde(s["vergi_orani_onbinde"]) if s is not None else 0}
+
+
+def avans_ver(motor: IslemMotoru, db: sqlite3.Connection, zaman: int, musteri_id: int, fatura_id: int) -> dict:
+    from uretici import acik_sistem_hesabi
+    fatura = db.execute("SELECT * FROM serbest_faturalar WHERE id = ? AND musteri_id = ?", (fatura_id, musteri_id)).fetchone()
+    if fatura is None:
+        raise GecersizIstek("Fatura bulunamadı")
+    sonuc = avans_degerlendir(db, musteri_id, zaman, fatura)
+    if not sonuc["uygun"]:
+        raise GecersizIstek(sonuc["nedenler"][0])
+    s = katilim(db, musteri_id)
+    hesap = acik_sistem_hesabi(db, AVANS_HESABI, zaman)
+    islem = motor.isle(IslemIstegi(zaman, "KREDI_KULLANDIRIM", "ZIYARETCI", hesap, s["havuz_hesap_id"], sonuc["net_kurus"],
+                                   f"Fatura avansı ({fatura['karsi_taraf']})"))
+    if islem.karar == "RET":
+        raise GecersizIstek("Avans aktarılamadı")
+    with db:
+        db.execute("UPDATE serbest_faturalar SET avans_kurus = ?, komisyon_kurus = ?, avans_zamani = ? WHERE id = ?",
+                   (sonuc["avans_kurus"], sonuc["komisyon_kurus"], zaman, fatura_id))
+    _bildir(db, musteri_id, zaman, f"{fatura['karsi_taraf']} faturanız için {kurus_bicimle(sonuc['net_kurus'])} avans Gelir "
+                                   f"Havuzu'na yattı. Fatura ödendiğinde {kurus_bicimle(sonuc['avans_kurus'])} geri alınacak.",
+            islem.islem_id)
+    return {**sonuc, "islem_id": islem.islem_id}
+
+
+def fatura_ode(motor: IslemMotoru, db: sqlite3.Connection, zaman: int, fatura_id: int) -> IslemSonucu | None:
+    """Karşı taraf faturayı öder: gelir havuza girer, varsa avans geri alınır."""
+    from uretici import acik_sistem_hesabi
+    fatura = db.execute("SELECT * FROM serbest_faturalar WHERE id = ?", (fatura_id,)).fetchone()
+    if fatura is None or fatura["durum"] != "BEKLIYOR":
+        return None
+    m = fatura["musteri_id"]
+    s = katilim(db, m)
+    if s is None:
+        return None
+    sonuc = tahsil_et(motor, db, zaman, m, f"{fatura['karsi_taraf']} fatura ödemesi", fatura["tutar_kurus"], "SIMULASYON")
+    if sonuc.karar == "RET":
+        return sonuc
+    with db:
+        db.execute("UPDATE serbest_faturalar SET durum = 'ODENDI', odeme_zamani = ? WHERE id = ?", (zaman, fatura_id))
+    if fatura["avans_kurus"] > 0:
+        geri = motor.isle(IslemIstegi(zaman, "KREDI_TAKSIT", "SIMULASYON", s["havuz_hesap_id"],
+                                      acik_sistem_hesabi(db, AVANS_HESABI, zaman), fatura["avans_kurus"],
+                                      f"Fatura avansı geri ödemesi ({fatura['karsi_taraf']})"))
+        if geri.karar != "RET":
+            _bildir(db, m, zaman, f"{fatura['karsi_taraf']} faturası ödendi; {kurus_bicimle(fatura['avans_kurus'])} avans "
+                                  "Gelir Havuzu'ndan kapatıldı.", geri.islem_id)
+    return sonuc
+
+
+def faturalar(db: sqlite3.Connection, musteri_id: int, simdi: int) -> list[dict]:
+    sonuc = []
+    for f in db.execute("SELECT * FROM serbest_faturalar WHERE musteri_id = ? ORDER BY durum = 'BEKLIYOR' DESC, vade DESC,"
+                        " id DESC LIMIT 20", (musteri_id,)).fetchall():
+        satir = {k: f[k] for k in ("id", "karsi_taraf", "tutar_kurus", "olusturma", "vade", "durum", "avans_kurus",
+                                   "komisyon_kurus", "avans_zamani", "odeme_zamani")}
+        if f["durum"] == "BEKLIYOR" and f["avans_kurus"] == 0:
+            satir["avans_onizleme"] = avans_degerlendir(db, musteri_id, simdi, f)
+        sonuc.append(satir)
+    return sonuc
+
+
 # ---------- planlama ----------
 
 def gunu_planla(db: sqlite3.Connection, tohum, gun_baslangici: int, rng_ureteci, ekle_sahip) -> None:
@@ -298,4 +438,15 @@ def gunu_planla(db: sqlite3.Connection, tohum, gun_baslangici: int, rng_ureteci,
             tutar = max(int(tutar) // (10 * TL) * (10 * TL), TAHSILAT_ARALIGI_KURUS[0])
             kaynak = rng.choices(KAYNAKLAR, weights=KAYNAK_AGIRLIKLARI[s["tur"]])[0]
             ekle_sahip(SERBEST_GELIR_SIRA_ARALIGI + m, rng.randrange(10 * SAAT, 18 * SAAT), "SERBEST_GELIR", m, kaynak, tutar)
+
+    # Ödeme günü bugüne denk gelen faturalar. Karşı tarafın gecikip gecikmeyeceği faturaya özgü rastgele
+    # sayıdan çıkar; fatura gün içinde kaydedildiyse ertesi günden itibaren planlanır.
+    from islem_motoru import GUN
+    for f in db.execute("SELECT id, musteri_id, vade FROM serbest_faturalar WHERE durum = 'BEKLIYOR' AND olusturma < ?"
+                        " ORDER BY id", (gun_baslangici,)).fetchall():
+        rng = rng_ureteci(tohum, "fatura", f["id"])
+        gecikme = rng.randint(1, GEC_ODEME_EN_FAZLA_GUN) if rng.random() < GEC_ODEME_OLASILIGI else 0
+        odeme = max(f["vade"] + gecikme * GUN, gun_baslangici)
+        if odeme < gun_baslangici + GUN:
+            ekle_sahip(FATURA_SIRA_ARALIGI + f["id"], odeme - gun_baslangici, "SERBEST_FATURA_ODEME", f["musteri_id"], f["id"])
 

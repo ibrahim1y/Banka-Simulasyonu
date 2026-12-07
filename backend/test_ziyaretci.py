@@ -774,6 +774,54 @@ class ZiyaretciTestleri(unittest.TestCase):
         notu, gelir = gelir_bileseni()
         self.assertEqual((notu["nakit_akisi"], gelir["puan"], notu["aylik_gelir_kurus"]), (None, 150, 72_000 * TL // 3))
 
+    # Faturaya karşılık avans: gelir olmadan verilmez, oran ve komisyon doğru hesaplanır, fatura vadede
+    # ödenince avans havuzdan geri alınır; açık avans varken programdan ayrılınamaz.
+    def test_serbest_fatura_avansi(self):
+        self._gonder("/api/ben/serbest/ayar", {"tur": "SERBEST_MESLEK", "vergi_orani_onbinde": 2_000, "maas_kurus": 30_000 * TL,
+                                               "maas_gunu": 28, "beklenen_gelir_kurus": 0}, 204)
+        fatura = {"karsi_taraf": "Ajans", "tutar_kurus": 50_000 * TL, "vade_gun": 30}
+        self._gonder("/api/ben/serbest/faturalar", {**fatura, "vade_gun": 5}, 422)
+        self._gonder("/api/ben/serbest/faturalar", {**fatura, "tutar_kurus": 500 * TL}, 422)
+        fatura_id = self._gonder("/api/ben/serbest/faturalar", fatura, 201)["fatura_id"]
+        oz = self._al("/api/ben/serbest")
+        self.assertFalse(oz["faturalar"][0]["avans_onizleme"]["uygun"])  # henüz gelir yok
+        self._gonder(f"/api/ben/serbest/faturalar/{fatura_id}/avans", None, 422)
+
+        self._gonder("/api/ben/serbest/tahsilat", {"kaynak_adi": "Proje", "tutar_kurus": 90_000 * TL})
+        onizleme = self._al("/api/ben/serbest")["faturalar"][0]["avans_onizleme"]
+        gun = onizleme["kalan_gun"]
+        self.assertIn(gun, (30, 31))
+        # %20 vergi payında avans oranı %70: 35.000 TL; komisyon 30 gün için %2,5.
+        self.assertEqual((onizleme["uygun"], onizleme["avans_kurus"]), (True, 35_000 * TL))
+        self.assertEqual(onizleme["komisyon_kurus"], 35_000 * TL * 250 * gun // (10_000 * 30))
+        havuz = self._al("/api/ben/serbest")["havuz"]["hesap_id"]
+        once = self._bakiye(havuz)
+        avans = self._gonder(f"/api/ben/serbest/faturalar/{fatura_id}/avans")
+        self.assertEqual(self._bakiye(havuz) - once, avans["net_kurus"])
+        self._gonder(f"/api/ben/serbest/faturalar/{fatura_id}/avans", None, 422)
+        self._gonder(f"/api/ben/serbest/faturalar/{fatura_id}/iptal", None, 422)
+        self._gonder("/api/ben/serbest/ayril", None, 422)
+
+        # Avanssız fatura iptal edilebilir.
+        ikinci = self._gonder("/api/ben/serbest/faturalar", {**fatura, "tutar_kurus": 10_000 * TL}, 201)["fatura_id"]
+        self._gonder(f"/api/ben/serbest/faturalar/{ikinci}/iptal", None, 204)
+
+        # Vade geçince (karşı taraf en çok 14 gün gecikir) fatura ödenir, avans havuzdan geri alınır.
+        self._serbest_gun_ilerle(46)
+        durumlar = {f["id"]: f["durum"] for f in self._al("/api/ben/serbest")["faturalar"]}
+        self.assertEqual((durumlar[fatura_id], durumlar[ikinci]), ("ODENDI", "IPTAL"))
+        self.assertEqual([tuple(r) for r in self.sim.db.execute(
+            "SELECT tutar_kurus, vergi_payi_kurus FROM serbest_tahsilatlar WHERE kaynak_adi = 'Ajans fatura ödemesi'").fetchall()
+            ], [(50_000 * TL, 10_000 * TL)])
+        self.assertEqual([r[0] for r in self.sim.db.execute(
+            "SELECT tutar_kurus FROM islemler WHERE gonderen_hesap_id = ? AND tur = 'KREDI_TAKSIT'", (havuz,))], [35_000 * TL])
+        self._gonder("/api/ben/serbest/ayril", None, 204)
+
+        once = _ozet(self.sim.db), self.sim.db.execute("SELECT * FROM serbest_faturalar").fetchall()
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), yeniden.db.execute("SELECT * FROM serbest_faturalar").fetchall()), once)
+        self.sim = yeniden
+
     # Beyan edilen aylık gelire göre simülasyon iş geliri üretir; aynı günlükten aynı gelirler çıkar.
     def test_serbest_planlanan_gelir(self):
         ayar = {"tur": "ICERIK_URETICISI", "vergi_orani_onbinde": 1_500, "maas_kurus": 20_000 * TL, "maas_gunu": 15,

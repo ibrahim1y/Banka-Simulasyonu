@@ -16,7 +16,7 @@ import secrets
 
 from isimler import ERKEK_ADLARI, HAVALE_ACIKLAMALARI, KADIN_ADLARI, SEHIRLER, SOYADLARI
 from islem_motoru import GUN, GecersizIstek, IslemIstegi, IslemSonucu
-from para import istanbul_saati, kurus_bicimle
+from para import gun_baslangici, istanbul_saati, kurus_bicimle
 from sorgular import bu_ayki_kategori_harcamasi, bu_ayki_otomatik_aktarim
 from veritabani import DOVIZ_BIRIMLERI, IS_YERI_KATEGORILERI
 import doviz
@@ -168,6 +168,10 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("SERBEST_TAHSILAT", self._serbest_tahsilat)
         sim.ziyaretci_olayi_tanimla("SERBEST_AKTAR", self._serbest_aktar)
         sim.ziyaretci_olayi_tanimla("SERBEST_AYRIL", self._serbest_ayril)
+        # Fatura kaydı, faturayı iptal etme ve faturaya karşılık avans.
+        sim.ziyaretci_olayi_tanimla("SERBEST_FATURA_EKLE", self._serbest_fatura_ekle)
+        sim.ziyaretci_olayi_tanimla("SERBEST_FATURA_IPTAL", self._serbest_fatura_iptal)
+        sim.ziyaretci_olayi_tanimla("SERBEST_AVANS", self._serbest_avans)
         sim.ziyaretci_olayi_tanimla("VADELI_BOZ", self._vadeli_boz)
         # Sanal kart açma ve silme.
         sim.ziyaretci_olayi_tanimla("SANAL_KART_AC", self._sanal_kart_ac)
@@ -366,6 +370,57 @@ class ZiyaretciServisi:
     def serbest_ayril(self, musteri_id: int) -> None:
         self.sim.ziyaretci_olayi("SERBEST_AYRIL", {"musteri_id": musteri_id})
 
+    # Kesilen faturayı kaydeder; vade_gun gün sonra saat 10.00'da ödenmesi beklenir.
+    def serbest_fatura_ekle(self, musteri_id: int, karsi_taraf: str, tutar_kurus: int, vade_gun: int) -> int:
+        return self.sim.ziyaretci_olayi("SERBEST_FATURA_EKLE", {"musteri_id": musteri_id, "karsi_taraf": karsi_taraf.strip(),
+                                                                "tutar_kurus": tutar_kurus, "vade_gun": vade_gun})
+
+    # Avans alınmamış açık faturayı iptal eder.
+    def serbest_fatura_iptal(self, musteri_id: int, fatura_id: int) -> None:
+        self.sim.ziyaretci_olayi("SERBEST_FATURA_IPTAL", {"musteri_id": musteri_id, "fatura_id": fatura_id})
+
+    # Faturaya karşılık avans alır; avansın tutarı ve komisyonu döner.
+    def serbest_avans(self, musteri_id: int, fatura_id: int) -> dict:
+        return self.sim.ziyaretci_olayi("SERBEST_AVANS", {"musteri_id": musteri_id, "fatura_id": fatura_id})
+
+    def _serbest_fatura_ekle(self, zaman: int, veri: dict) -> int:
+        m, ad, tutar, vade_gun = veri["musteri_id"], veri["karsi_taraf"], veri["tutar_kurus"], veri["vade_gun"]
+        self._serbest_katilim(m)
+        if not 1 <= len(ad) <= 60:
+            raise GecersizIstek("Fatura kesilen kişi veya kurumun adı 1 ile 60 karakter arasında olmalı")
+        if not serbest.FATURA_ARALIGI_KURUS[0] <= tutar <= serbest.FATURA_ARALIGI_KURUS[1]:
+            raise GecersizIstek(f"Fatura tutarı {kurus_bicimle(serbest.FATURA_ARALIGI_KURUS[0])} ile "
+                                f"{kurus_bicimle(serbest.FATURA_ARALIGI_KURUS[1])} arasında olmalı")
+        if not isinstance(vade_gun, int) or not serbest.FATURA_VADE_ARALIGI_GUN[0] <= vade_gun <= serbest.FATURA_VADE_ARALIGI_GUN[1]:
+            raise GecersizIstek(f"Vade {serbest.FATURA_VADE_ARALIGI_GUN[0]} ile {serbest.FATURA_VADE_ARALIGI_GUN[1]} gün arasında olmalı")
+        acik = self.db.execute("SELECT COUNT(*) FROM serbest_faturalar WHERE musteri_id = ? AND durum = 'BEKLIYOR'",
+                               (m,)).fetchone()[0]
+        if acik >= serbest.EN_FAZLA_ACIK_FATURA:
+            raise GecersizIstek(f"En fazla {serbest.EN_FAZLA_ACIK_FATURA} açık faturanız olabilir")
+        vade = gun_baslangici(zaman + vade_gun * GUN) + serbest.FATURA_SAATI * 3600
+        with self.db:
+            return self.db.execute("INSERT INTO serbest_faturalar (musteri_id, karsi_taraf, tutar_kurus, olusturma, vade, durum)"
+                                   " VALUES (?, ?, ?, ?, ?, 'BEKLIYOR')", (m, ad, tutar, zaman, vade)).lastrowid
+
+    def _serbest_fatura(self, musteri_id: int, fatura_id: int):
+        f = self.db.execute("SELECT * FROM serbest_faturalar WHERE id = ? AND musteri_id = ?", (fatura_id, musteri_id)).fetchone()
+        if f is None:
+            raise GecersizIstek("Fatura bulunamadı")
+        return f
+
+    def _serbest_fatura_iptal(self, zaman: int, veri: dict) -> None:
+        f = self._serbest_fatura(veri["musteri_id"], veri["fatura_id"])
+        if f["durum"] != "BEKLIYOR":
+            raise GecersizIstek("Fatura artık açık değil")
+        if f["avans_kurus"] > 0:
+            raise GecersizIstek("Avans alınmış fatura iptal edilemez")
+        with self.db:
+            self.db.execute("UPDATE serbest_faturalar SET durum = 'IPTAL', odeme_zamani = ? WHERE id = ?", (zaman, f["id"]))
+
+    def _serbest_avans(self, zaman: int, veri: dict) -> dict:
+        self._serbest_katilim(veri["musteri_id"])
+        return serbest.avans_ver(self.sim.motor, self.db, zaman, veri["musteri_id"], veri["fatura_id"])
+
     def _serbest_ayar(self, zaman: int, veri: dict) -> None:
         serbest.ayar_denetimi(veri)
         m = veri["musteri_id"]
@@ -428,6 +483,12 @@ class ZiyaretciServisi:
     def _serbest_ayril(self, zaman: int, veri: dict) -> None:
         m = veri["musteri_id"]
         s = self._serbest_katilim(m)
+        # Açık avans varken ayrılınamaz; avanssız açık faturalar iptal edilir.
+        if serbest._acik_avanslar(self.db, m)[0]:
+            raise GecersizIstek("Açık fatura avansınız var; fatura ödenip avans kapanınca programdan ayrılabilirsiniz")
+        with self.db:
+            self.db.execute("UPDATE serbest_faturalar SET durum = 'IPTAL', odeme_zamani = ? WHERE musteri_id = ?"
+                            " AND durum = 'BEKLIYOR'", (zaman, m))
         vadesiz = self._vadesiz(m)
         for hesap_id, bakiye, aciklama in ((s["havuz_hesap_id"], s["havuz_kurus"], "Gelir Havuzu kapanış aktarımı"),
                                            (s["vergi_hesap_id"], s["vergi_kurus"], "Vergi ve Prim Kumbarası kapanış aktarımı")):

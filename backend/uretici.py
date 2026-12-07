@@ -870,6 +870,10 @@ class Uygulayici:
         if olay.tur == "SERBEST_MAAS":
             import serbest
             return serbest.maas_ode(self.motor, self.db, olay.zaman, m)
+        # Vadesi gelen faturanın karşı tarafça ödenmesi; alınmış avans ödemeden geri alınır.
+        if olay.tur == "SERBEST_FATURA_ODEME":
+            import serbest
+            return serbest.fatura_ode(self.motor, self.db, olay.zaman, olay.veri[0])
         raise ValueError(f"Bilinmeyen olay türü: {olay.tur}")
 
     # Geçen ayın ortalama gün sonu bakiyesine aylık faiz. Açılmadan önceki günlerde bakiye sıfır sayılır.

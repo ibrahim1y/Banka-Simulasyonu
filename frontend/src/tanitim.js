@@ -25,12 +25,13 @@ export const TANITIM_ADIMLARI = [
     metin:
       'Gelirinizin %80’i tek bir müşteriden geldiği için risk yükseldi ve güvenlik tamponu hedefi otomatik olarak 10 haftaya çıkarıldı.',
   },
+  // 4. tanıtım adımına dövizli fatura ve kur takibi açıklaması eklendi.
   {
     yol: '/serbest',
     hedef: 'serbest-fatura',
-    baslik: 'Kesilen faturaya beklemeden avans',
+    baslik: 'Faturaya avans, dövizde kur takibi',
     metin:
-      'Müşteriden ödeme gelmesini beklemeden, kestiğiniz faturanın bir kısmını avans olarak Gelir Havuzu’na aktarabilirsiniz.',
+      'Kesilen faturanın bir kısmı ödeme gelmeden Gelir Havuzu’na geçer. Dolar ve avro faturalarda kur farkı anlık izlenir.',
   },
   {
     yol: '/serbest',
@@ -140,6 +141,18 @@ export async function tanitimiKur(ilerleme = () => {}) {
     }
   } catch {
     // Fatura veya avans adımı başarısız olsa da tanıtım kurulumu sürer.
+  }
+
+  // Tanıtım için örnek USD fatura oluşturur.
+  try {
+    await apiGonder('/api/ben/serbest/faturalar', {
+      karsi_taraf: 'Kuzey Yazılım',
+      birim: 'USD',
+      doviz_tutar_sent: 150000,
+      vade_gun: 45,
+    });
+  } catch {
+    // Dövizli fatura adımı başarısız olsa da tanıtım kurulumu sürer.
   }
 
   ilerleme('Otomatik yatırım kuralı açılıyor…');

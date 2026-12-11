@@ -19,7 +19,6 @@ import { useGrafikRenkleri } from '../../grafikRenkleri.js';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
 import {
   AKTARIM_YONLERI,
-  faturaDurumu,
   grafikVerisi,
   MAAS_DURUM_RENKLERI,
   maasDurumEtiketi,
@@ -35,6 +34,7 @@ import BolumBasligi from './BolumBasligi.jsx';
 import SerbestBagimlilik from './SerbestBagimlilik.jsx';
 import SerbestYatirimAyari from './SerbestYatirimAyari.jsx';
 import SerbestIzinFonu from './SerbestIzinFonu.jsx';
+import FaturaKarti from './FaturaKarti.jsx'; // fatura kartı ayrı dosyaya taşındı.
 
 const MAAS_GUNLERI = Array.from({ length: 28 }, (_, i) => i + 1);
 
@@ -585,190 +585,6 @@ function KrediEtkisiKarti({ kredi }) {
   );
 }
 
-// Faturalar ve fatura avansı. Kesilen fatura kaydedilir; vadesine en az birkaç gün olan faturaya karşılık
-// avans alınır. Avans Gelir Havuzu'na yatar, fatura ödenince havuzdan geri alınır.
-function FaturaKarti({ veri, onIslem }) {
-  const gizli = useGizli();
-  const idOnEk = useId();
-  const sinir = veri.fatura;
-  const [karsiTaraf, setKarsiTaraf] = useState('');
-  const [tutarMetin, setTutarMetin] = useState('');
-  const [vadeGun, setVadeGun] = useState(30);
-  const [bekliyor, setBekliyor] = useState(false);
-  const [hata, setHata] = useState(null);
-  const [avansFatura, setAvansFatura] = useState(null);
-  const [avansHata, setAvansHata] = useState(null);
-  const [mesaj, setMesaj] = useState(null);
-  const bicimle = (kurus) => gizliBicimle(gizli, kurusuBicimle(kurus));
-
-  const faturaEkle = async (e) => {
-    e.preventDefault();
-    setHata(null);
-    setMesaj(null);
-    const tutar = tutariKurusaCevir(tutarMetin);
-    if (!karsiTaraf.trim()) return setHata('Faturayı kestiğiniz kişi veya kurumu yazın.');
-    if (tutar === null || tutar < sinir.tutar_araligi_kurus[0] || tutar > sinir.tutar_araligi_kurus[1]) {
-      return setHata(
-        `Fatura tutarı ${kurusuBicimle(sinir.tutar_araligi_kurus[0])} ile ${kurusuBicimle(sinir.tutar_araligi_kurus[1])} arasında olmalı.`,
-      );
-    }
-    setBekliyor(true);
-    try {
-      await apiGonder('/api/ben/serbest/faturalar', { karsi_taraf: karsiTaraf.trim(), tutar_kurus: tutar, vade_gun: Number(vadeGun) });
-      setKarsiTaraf('');
-      setTutarMetin('');
-      setMesaj('Fatura kaydedildi.');
-      await onIslem();
-    } catch (err) {
-      setHata(err.message);
-    } finally {
-      setBekliyor(false);
-    }
-  };
-
-  const iptalEt = async (fatura) => {
-    setHata(null);
-    setMesaj(null);
-    try {
-      await apiGonder(`/api/ben/serbest/faturalar/${fatura.id}/iptal`);
-      await onIslem();
-    } catch (err) {
-      setHata(err.message);
-    }
-  };
-
-  const avansAl = async () => {
-    setBekliyor(true);
-    setAvansHata(null);
-    try {
-      const sonuc = await apiGonder(`/api/ben/serbest/faturalar/${avansFatura.id}/avans`);
-      setAvansFatura(null);
-      setMesaj(`${kurusuBicimle(sonuc.net_kurus)} avans Gelir Havuzu’na yattı.`);
-      await onIslem();
-    } catch (err) {
-      setAvansHata(err.message);
-    } finally {
-      setBekliyor(false);
-    }
-  };
-
-  const onizleme = avansFatura?.avans_onizleme;
-  return (
-    <Kutu baslik="Faturalar ve avans">
-      <p className="text-sm text-slate-600 dark:text-slate-300">
-        Kestiğiniz faturanın ödenmesini beklemeden tutarının bir kısmını avans olarak Gelir Havuzu’na alabilirsiniz. Komisyon
-        30 gün için {onbindeYuzde(sinir.aylik_komisyon_onbinde)} olup avanstan düşülür; fatura ödendiğinde avans havuzdan
-        geri alınır.
-      </p>
-
-      <form onSubmit={faturaEkle} className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto]" noValidate>
-        <div>
-          <label htmlFor={`${idOnEk}-taraf`} className="mb-1 block text-sm font-medium">Fatura kesilen</label>
-          <input id={`${idOnEk}-taraf`} className={girdiSinifi} maxLength={60} value={karsiTaraf}
-            placeholder="Örn. Ajans" onChange={(e) => setKarsiTaraf(e.target.value)} />
-        </div>
-        <div>
-          <label htmlFor={`${idOnEk}-tutar`} className="mb-1 block text-sm font-medium">Tutar (TL)</label>
-          <input id={`${idOnEk}-tutar`} className={girdiSinifi} inputMode="decimal" value={tutarMetin}
-            placeholder="Örn. 50000" onChange={(e) => setTutarMetin(e.target.value)} />
-        </div>
-        <div>
-          <label htmlFor={`${idOnEk}-vade`} className="mb-1 block text-sm font-medium">Vade</label>
-          <select id={`${idOnEk}-vade`} className={girdiSinifi} value={vadeGun} onChange={(e) => setVadeGun(e.target.value)}>
-            {[7, 15, 30, 45, 60, 90].map((g) => (
-              <option key={g} value={g}>{g} gün</option>
-            ))}
-          </select>
-        </div>
-        <div className="sm:col-span-3">
-          <button type="submit" className={birincilDugme} disabled={bekliyor}>Faturayı kaydet</button>
-        </div>
-      </form>
-
-      <div aria-live="polite" className="mt-3 space-y-2">
-        {hata && <HataKutusu mesaj={hata} />}
-        {mesaj && <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">{mesaj}</p>}
-      </div>
-
-      {veri.faturalar.length === 0 ? (
-        <p className="mt-4 text-sm text-slate-500 dark:text-slate-400">Henüz fatura kaydetmediniz.</p>
-      ) : (
-        <ul className="mt-4 divide-y divide-slate-200 dark:divide-slate-800">
-          {veri.faturalar.map((f) => {
-            const durum = faturaDurumu(f);
-            const acik = f.durum === 'BEKLIYOR';
-            return (
-              <li key={f.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold">{f.karsi_taraf}</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Vade {tarihBicimle(f.vade)}
-                    {f.avans_kurus > 0 && ` · Avans ${bicimle(f.avans_kurus)} (komisyon ${bicimle(f.komisyon_kurus)})`}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold tabular-nums">{bicimle(f.tutar_kurus)}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${durum.renk}`}>{durum.etiket}</span>
-                  {acik && f.avans_onizleme && (
-                    <>
-                      <button
-                        type="button"
-                        className={ikincilDugme}
-                        disabled={!f.avans_onizleme.uygun || bekliyor}
-                        title={f.avans_onizleme.uygun ? undefined : f.avans_onizleme.nedenler.join(' ')}
-                        onClick={() => {
-                          setAvansHata(null);
-                          setAvansFatura(f);
-                        }}
-                      >
-                        Avans al
-                      </button>
-                      <button type="button" className={ikincilDugme} disabled={bekliyor} onClick={() => iptalEt(f)}>
-                        İptal
-                      </button>
-                    </>
-                  )}
-                </div>
-                {acik && f.avans_onizleme && !f.avans_onizleme.uygun && (
-                  <p className="w-full text-xs text-slate-500 dark:text-slate-400">{f.avans_onizleme.nedenler[0]}</p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      <OnayPenceresi
-        acik={avansFatura !== null}
-        baslik="Fatura avansı al"
-        aciklama={
-          avansFatura
-            ? `${avansFatura.karsi_taraf} faturası için avans Gelir Havuzu’na yatırılacak. Fatura ödendiğinde avansın tamamı havuzdan geri alınır.`
-            : ''
-        }
-        ayrintilar={
-          onizleme
-            ? [
-                { etiket: 'Fatura tutarı', deger: bicimle(avansFatura.tutar_kurus) },
-                { etiket: `Avans (${onbindeYuzde(onizleme.oran_onbinde)})`, deger: bicimle(onizleme.avans_kurus) },
-                { etiket: `Komisyon (${onizleme.kalan_gun} gün)`, deger: bicimle(onizleme.komisyon_kurus) },
-                { etiket: 'Havuza yatacak', deger: bicimle(onizleme.net_kurus) },
-              ]
-            : null
-        }
-        onaylaMetni="Avansı al"
-        bekliyor={bekliyor}
-        hata={avansHata}
-        onayla={avansAl}
-        kapat={() => {
-          if (!bekliyor) setAvansFatura(null);
-        }}
-      />
-    </Kutu>
-  );
-}
-
-// Son 6 ayın net gelir ve ödenen maaş karşılaştırma grafiği.
 function AylikGrafikKarti({ aylar }) {
   const r = useGrafikRenkleri();
   const gizli = useGizli();

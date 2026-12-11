@@ -79,7 +79,8 @@ class SemaTestleri(unittest.TestCase):
              # kredili mevduat hesabı.
              "kmh_hesaplari", "kmh_faizleri",
              # gece kilidi ve izin fonu.
-             "gece_kilitleri", "serbest_izin_fonlari", "serbest_izinler"},
+             "gece_kilitleri", "serbest_izin_fonlari", "serbest_izinler",
+             "serbest_doviz_faturalari"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):

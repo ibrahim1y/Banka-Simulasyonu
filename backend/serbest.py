@@ -254,6 +254,8 @@ def ozet(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
         sonraki = (sonraki.replace(day=1) + timedelta(days=32)).replace(day=s["maas_gunu"])
     # İzin fonu özeti için yerel içe aktarım.
     import izin_fonu
+    # Dövizli fatura özeti için yerel içe aktarım.
+    import doviz_fatura
     return {
         "katildi": True, "aktif": bool(s["aktif"]), **sabitler,
         "ayar": {"tur": s["tur"], "vergi_orani_onbinde": s["vergi_orani_onbinde"], "maas_kurus": s["maas_kurus"],
@@ -273,6 +275,8 @@ def ozet(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
         "yatirim": yatirima_aktarilabilir(db, musteri_id, simdi),
         # İzin fonu ve planlı izinler özeti.
         "izin": izin_fonu.ozet(db, musteri_id, simdi),
+        # Açık döviz faturaları ve günlük kurlar özeti.
+        "doviz_faturalar": doviz_fatura.ozet(db, musteri_id, simdi),
     }
 
 
@@ -364,6 +368,7 @@ def avans_degerlendir(db: sqlite3.Connection, musteri_id: int, simdi: int, fatur
     """Faturaya verilebilecek avansı ve komisyonu hesaplar; verilemiyorsa nedenleri döner."""
     import kredi
     from islem_motoru import GUN
+    import doviz_fatura
     s = katilim(db, musteri_id)
     nedenler = []
     kalan_gun = max(math.ceil((fatura["vade"] - simdi) / GUN), 0)
@@ -387,16 +392,20 @@ def avans_degerlendir(db: sqlite3.Connection, musteri_id: int, simdi: int, fatur
             nedenler.append(f"Aynı anda en fazla {EN_FAZLA_ACIK_AVANS} açık avansınız olabilir.")
         if not nedenler:
             avans = fatura["tutar_kurus"] * avans_orani_onbinde(s["vergi_orani_onbinde"]) // 10_000
+            # Dövizli faturada avansa kur riski payı uygulanır.
+            avans = avans * doviz_fatura.avans_carpani_onbinde(db, fatura["id"]) // 10_000
             avans = min(avans, notu["aylik_gelir_kurus"] * AVANS_GELIR_CARPANI - toplam)
             avans -= avans % (100 * TL)
             if avans < AVANS_EN_AZ_KURUS:
                 nedenler.append(f"Açık avanslarınız gelirinize göre yüksek; en az {kurus_bicimle(AVANS_EN_AZ_KURUS)} "
                                 "avans verilebilmeli.")
                 avans = 0
+    kur_payi = 10_000 - doviz_fatura.avans_carpani_onbinde(db, fatura["id"])
     komisyon = avans * AVANS_AYLIK_KOMISYON_ONBINDE * kalan_gun // (10_000 * 30)
     return {"uygun": not nedenler, "nedenler": nedenler, "avans_kurus": avans, "komisyon_kurus": komisyon,
             "net_kurus": avans - komisyon, "kalan_gun": kalan_gun,
-            "oran_onbinde": avans_orani_onbinde(s["vergi_orani_onbinde"]) if s is not None else 0}
+            "oran_onbinde": avans_orani_onbinde(s["vergi_orani_onbinde"]) if s is not None else 0,
+            "kur_payi_onbinde": kur_payi}
 
 
 def avans_ver(motor: IslemMotoru, db: sqlite3.Connection, zaman: int, musteri_id: int, fatura_id: int) -> dict:
@@ -422,8 +431,10 @@ def avans_ver(motor: IslemMotoru, db: sqlite3.Connection, zaman: int, musteri_id
     return {**sonuc, "islem_id": islem.islem_id}
 
 
+# Dövizli faturada ödeme gününün alış kuruyla TL tahsilatı ve kur farkı bildirimi.
 def fatura_ode(motor: IslemMotoru, db: sqlite3.Connection, zaman: int, fatura_id: int) -> IslemSonucu | None:
     """Karşı taraf faturayı öder: gelir havuza girer, varsa avans geri alınır."""
+    import doviz_fatura
     from uretici import acik_sistem_hesabi
     fatura = db.execute("SELECT * FROM serbest_faturalar WHERE id = ?", (fatura_id,)).fetchone()
     if fatura is None or fatura["durum"] != "BEKLIYOR":
@@ -432,11 +443,25 @@ def fatura_ode(motor: IslemMotoru, db: sqlite3.Connection, zaman: int, fatura_id
     s = katilim(db, m)
     if s is None:
         return None
-    sonuc = tahsil_et(motor, db, zaman, m, f"{fatura['karsi_taraf']} fatura ödemesi", fatura["tutar_kurus"], "SIMULASYON")
+    doviz_tutar = doviz_fatura.tahsil_tutari(db, fatura_id, zaman)
+    tahsil_tutar = doviz_tutar if doviz_tutar is not None else fatura["tutar_kurus"]
+    sonuc = tahsil_et(motor, db, zaman, m, f"{fatura['karsi_taraf']} fatura ödemesi", tahsil_tutar, "SIMULASYON")
     if sonuc.karar == "RET":
         return sonuc
     with db:
         db.execute("UPDATE serbest_faturalar SET durum = 'ODENDI', odeme_zamani = ? WHERE id = ?", (zaman, fatura_id))
+    if doviz_tutar is not None:
+        doviz_fatura.tahsil_kaydet(db, fatura_id, zaman, tahsil_tutar)
+        d = doviz_fatura.bilgi(db, fatura_id)
+        fark = tahsil_tutar - fatura["tutar_kurus"]
+        fark_metni = f"+{kurus_bicimle(fark)}" if fark > 0 else kurus_bicimle(fark)
+        _bildir(
+            db, m, zaman,
+            f"{fatura['karsi_taraf']} faturası {doviz_fatura.sent_bicimle(d['tutar_sent'], d['birim'])} olarak ödendi; "
+            f"{kurus_bicimle(d['tahsil_kuru_kurus'])} kurla {kurus_bicimle(tahsil_tutar)} havuza geçti "
+            f"(kur farkı {fark_metni}).",
+            sonuc.islem_id,
+        )
     if fatura["avans_kurus"] > 0:
         geri = motor.isle(IslemIstegi(zaman, "KREDI_TAKSIT", "SIMULASYON", s["havuz_hesap_id"],
                                       acik_sistem_hesabi(db, AVANS_HESABI, zaman), fatura["avans_kurus"],
@@ -455,6 +480,9 @@ def faturalar(db: sqlite3.Connection, musteri_id: int, simdi: int) -> list[dict]
                                    "komisyon_kurus", "avans_zamani", "odeme_zamani")}
         if f["durum"] == "BEKLIYOR" and f["avans_kurus"] == 0:
             satir["avans_onizleme"] = avans_degerlendir(db, musteri_id, simdi, f)
+        # Döviz faturasıysa güncel kur ve kur farkı bilgilerini ekler.
+        import doviz_fatura
+        satir["doviz"] = doviz_fatura.liste_alanlari(db, f, simdi)
         sonuc.append(satir)
     return sonuc
 

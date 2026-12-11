@@ -1438,6 +1438,110 @@ class ZiyaretciTestleri(unittest.TestCase):
         yeniden = self._sunucu(self.gunluk_deposu, self.saat)
         self.assertEqual(gece_kilidi.ozet(yeniden.db, m, int(self.saat.zaman)), ayar)
 
+    # Dövizli fatura kesimi, avans kur payı, alış kuruyla tahsilat ve yeniden oynatma.
+    def test_serbest_doviz_fatura(self):
+        import doviz
+
+        # Yurt dışına hizmet veren serbest çalışan olarak programa katıl ve avans için gelir oluştur.
+        self._gonder("/api/ben/serbest/ayar", {
+            "tur": "HIZMET_IHRACATI", "vergi_orani_onbinde": 1_000, "maas_kurus": 30_000 * TL,
+            "maas_gunu": 28, "beklenen_gelir_kurus": 0,
+        }, 204)
+        self._gonder("/api/ben/serbest/tahsilat", {"kaynak_adi": "Yurt Disi Proje", "tutar_kurus": 200_000 * TL})
+
+        # Geçersiz dövizli fatura istekleri reddedilir.
+        self._gonder("/api/ben/serbest/faturalar", {
+            "karsi_taraf": "Kuzey Yazilim", "birim": "GBP", "doviz_tutar_sent": 200_000, "vade_gun": 30,
+        }, 422)
+        self._gonder("/api/ben/serbest/faturalar", {
+            "karsi_taraf": "Kuzey Yazilim", "birim": "USD", "vade_gun": 30,
+        }, 422)
+        self._gonder("/api/ben/serbest/faturalar", {
+            "karsi_taraf": "Kuzey Yazilim", "birim": "USD", "doviz_tutar_sent": 10_00, "vade_gun": 30,
+        }, 422)
+
+        # 2.000,00 USD fatura kes; TL karşılığı kesim günündeki orta kurla hesaplanır.
+        kesim_zamani = int(self.saat.zaman)
+        usd_id = self._gonder("/api/ben/serbest/faturalar", {
+            "karsi_taraf": "Kuzey Yazilim", "birim": "USD", "doviz_tutar_sent": 200_000, "vade_gun": 30,
+        }, 201)["fatura_id"]
+        beklenen_tl = 200_000 * doviz.orta_kur("USD", kesim_zamani) // 100
+
+        # Aynı TL tutarlı klasik TL fatura eski gövdeyle 201 döner.
+        tl_id = self._gonder("/api/ben/serbest/faturalar", {
+            "karsi_taraf": "Yerli Ajans", "tutar_kurus": beklenen_tl, "vade_gun": 30,
+        }, 201)["fatura_id"]
+
+        # Serbest özetinde döviz alanları ve %10 azaltılmış avans önizlemesi doğrulanır.
+        oz = self._al("/api/ben/serbest")
+        faturalar_map = {f["id"]: f for f in oz["faturalar"]}
+        usd_f, tl_f = faturalar_map[usd_id], faturalar_map[tl_id]
+        self.assertEqual(usd_f["tutar_kurus"], beklenen_tl)
+        self.assertEqual(usd_f["doviz"]["birim"], "USD")
+        self.assertEqual(usd_f["doviz"]["tutar_sent"], 200_000)
+        self.assertIsNone(tl_f["doviz"])
+
+        self.assertTrue(usd_f["avans_onizleme"]["uygun"])
+        self.assertTrue(tl_f["avans_onizleme"]["uygun"])
+        self.assertEqual(usd_f["avans_onizleme"]["kur_payi_onbinde"], 1_000)
+        self.assertEqual(tl_f["avans_onizleme"]["kur_payi_onbinde"], 0)
+        beklenen_tl_avans = beklenen_tl * 7_000 // 10_000
+        beklenen_tl_avans -= beklenen_tl_avans % (100 * TL)
+        beklenen_usd_avans = beklenen_tl * 7_000 // 10_000 * 9_000 // 10_000
+        beklenen_usd_avans -= beklenen_usd_avans % (100 * TL)
+        self.assertEqual(tl_f["avans_onizleme"]["avans_kurus"], beklenen_tl_avans)
+        self.assertEqual(usd_f["avans_onizleme"]["avans_kurus"], beklenen_usd_avans)
+        self.assertLess(usd_f["avans_onizleme"]["avans_kurus"], tl_f["avans_onizleme"]["avans_kurus"])
+        self.assertEqual(oz["doviz_faturalar"]["acik"][0]["birim"], "USD")
+        self.assertEqual(oz["doviz_faturalar"]["acik"][0]["tutar_sent"], 200_000)
+
+        # Vade + 15 gün ilerle (geç ödeme olasılığı dahil); fatura ödeme gününün alış kuruyla tahsil edilir.
+        self.saat.zaman += 46 * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+        oz = self._al("/api/ben/serbest")
+        usd_f = {f["id"]: f for f in oz["faturalar"]}[usd_id]
+        self.assertEqual(usd_f["durum"], "ODENDI")
+        odeme_zamani = usd_f["odeme_zamani"]
+        alis_kuru = doviz.kurlar("USD", odeme_zamani)[0]
+        beklenen_tahsil = 200_000 * alis_kuru // 100
+
+        tahsilat = self.sim.db.execute(
+            "SELECT tutar_kurus FROM serbest_tahsilatlar WHERE kaynak_adi = 'Kuzey Yazilim fatura ödemesi'"
+        ).fetchone()
+        self.assertIsNotNone(tahsilat)
+        self.assertEqual(tahsilat[0], beklenen_tahsil)
+
+        satir = self.sim.db.execute(
+            "SELECT birim, tutar_sent, tahsil_kuru_kurus, tahsil_tutar_kurus"
+            " FROM serbest_doviz_faturalari WHERE fatura_id = ?",
+            (usd_id,),
+        ).fetchone()
+        self.assertEqual(tuple(satir), ("USD", 200_000, alis_kuru, beklenen_tahsil))
+
+        bildirimler = [
+            r[0] for r in self.sim.db.execute(
+                "SELECT mesaj FROM bildirimler WHERE musteri_id = ?", (self.ben["id"],)
+            ) if "kur farkı" in r[0]
+        ]
+        self.assertGreaterEqual(len(bildirimler), 1)
+
+        # Olay günlüğü yeniden oynatıldığında serbest_doviz_faturalari tablosu birebir aynı oluşur.
+        once = [
+            tuple(r) for r in self.sim.db.execute(
+                "SELECT * FROM serbest_doviz_faturalari ORDER BY fatura_id"
+            ).fetchall()
+        ]
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual(
+            [
+                tuple(r) for r in yeniden.db.execute(
+                    "SELECT * FROM serbest_doviz_faturalari ORDER BY fatura_id"
+                ).fetchall()
+            ],
+            once,
+        )
+        self.sim = yeniden
+
     def test_kmh(self):
         import kmh
         from para import gun_baslangici, istanbul_saati

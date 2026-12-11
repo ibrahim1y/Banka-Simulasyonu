@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 16
+SEMA_SURUMU = 17
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -29,7 +29,8 @@ SEMA_SURUMU = 16
 # Sürüm 15 yalnızca kmh_hesaplari ve kmh_faizleri tablolarını ekler; sürüm 10-14 dosyaları yükseltilebilir.
 # Sürüm 16 yalnızca gece_kilitleri, serbest_izin_fonlari ve serbest_izinler tablolarını ekler;
 # sürüm 10-15 dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14, 15)
+# Sürüm 17 yalnızca serbest_doviz_faturalari tablosunu ekler; sürüm 10-16 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14, 15, 16)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -537,6 +538,16 @@ CREATE TABLE IF NOT EXISTS serbest_faturalar (
     odeme_zamani INTEGER
 );
 CREATE INDEX IF NOT EXISTS serbest_faturalar_musteri ON serbest_faturalar(musteri_id, durum);
+-- Döviz cinsinden kesilen faturanın döviz bilgisi. serbest_faturalar.tutar_kurus kesim günündeki
+-- orta kurla TL karşılığıdır (avans bunun üstünden hesaplanır); ödeme günü alış kuruyla TL'ye çevrilir.
+CREATE TABLE IF NOT EXISTS serbest_doviz_faturalari (
+    fatura_id INTEGER PRIMARY KEY REFERENCES serbest_faturalar(id),
+    birim TEXT NOT NULL CHECK (birim IN ('USD', 'EUR')),
+    tutar_sent INTEGER NOT NULL CHECK (tutar_sent > 0),
+    kesim_kuru_kurus INTEGER NOT NULL CHECK (kesim_kuru_kurus > 0),
+    tahsil_kuru_kurus INTEGER,
+    tahsil_tutar_kurus INTEGER
+);
 
 -- Tampon fazlasının yatırıma aktarılması. Ayar müşteri başına tek satırdır; havuzdan platforma yapılan
 -- her aktarım ayrıca kaydedilir, iade havuza döner.

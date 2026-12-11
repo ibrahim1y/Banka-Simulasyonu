@@ -3,7 +3,8 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+# Dövizli fatura isteği doğrulaması için model_validator eklendi.
+from pydantic import BaseModel, Field, model_validator
 
 import doviz
 import ekstre
@@ -121,10 +122,23 @@ class SerbestAktarimIstegi(BaseModel):
 
 
 # Kesilen fatura; vade_gun gün sonra ödenmesi beklenir.
+# Tutar TL ise tutar_kurus, döviz ise doviz_tutar_sent (birimin 1/100'ü) gönderilir.
 class SerbestFaturaIstegi(BaseModel):
     karsi_taraf: str = Field(min_length=1, max_length=60)
-    tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    tutar_kurus: int | None = Field(default=None, gt=0, le=EN_YUKSEK_TUTAR_KURUS)
     vade_gun: int = Field(ge=1, le=365)
+    birim: Literal["TRY", "USD", "EUR"] = "TRY"
+    doviz_tutar_sent: int | None = Field(default=None, gt=0, le=10_000_000_00)
+
+    @model_validator(mode="after")
+    def _tutar_denetimi(self):
+        if self.birim == "TRY":
+            if self.tutar_kurus is None:
+                raise ValueError("TL fatura için tutar_kurus gerekli")
+        else:
+            if self.doviz_tutar_sent is None:
+                raise ValueError("Döviz fatura için doviz_tutar_sent gerekli")
+        return self
 
 # Bir veya birden çok hesaptan para isteme; kendisi_dahil ise toplam isteyenle birlikte bölünür.
 class ParaIstegi(BaseModel):
@@ -369,7 +383,8 @@ def post_serbest_ayril(m: int = Depends(musteri), s: ZiyaretciServisi = Depends(
 # Fatura kaydı, iptali ve faturaya karşılık avans.
 @router.post("/ben/serbest/faturalar", status_code=201)
 def post_serbest_fatura(istek: SerbestFaturaIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
-    return {"fatura_id": _calistir(s.serbest_fatura_ekle, m, istek.karsi_taraf, istek.tutar_kurus, istek.vade_gun)}
+    return {"fatura_id": _calistir(s.serbest_fatura_ekle, m, istek.karsi_taraf, istek.tutar_kurus, istek.vade_gun,
+                                   istek.birim, istek.doviz_tutar_sent)}
 
 
 @router.post("/ben/serbest/faturalar/{fatura_id}/iptal", status_code=204)

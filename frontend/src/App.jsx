@@ -5,25 +5,27 @@ import SimulasyonBandi from './bilesenler/SimulasyonBandi.jsx';
 import Hesabim from './sayfalar/Hesabim.jsx';
 // Hesabım alt bölümleri iç içe rotalar için içe aktarılır.
 import OzetBolumu from './sayfalar/hesabim/OzetBolumu.jsx';
-import HesaplarBolumu from './sayfalar/hesabim/HesaplarBolumu.jsx';
-import KartlarBolumu from './sayfalar/hesabim/KartlarBolumu.jsx';
+// Özet dışındaki bölümler açıldıklarında yüklenir; ilk açılış paketi küçülür, grafik kütüphanesi
+// yalnızca grafik gösteren bölüm açılınca iner.
+const HesaplarBolumu = lazy(() => import('./sayfalar/hesabim/HesaplarBolumu.jsx'));
+const KartlarBolumu = lazy(() => import('./sayfalar/hesabim/KartlarBolumu.jsx'));
 // Kart borcu ödeme sayfası iç içe rota için içe aktarılır.
-import KartBorcuOdeme from './sayfalar/hesabim/KartBorcuOdeme.jsx';
+const KartBorcuOdeme = lazy(() => import('./sayfalar/hesabim/KartBorcuOdeme.jsx'));
 // Kartlar bölümü liste, ayrıntı, hareket, ekstre, limit ve ayar alt ekranları içe aktarılır.
-import KartListesi from './sayfalar/hesabim/KartListesi.jsx';
-import KartAyrintisi from './sayfalar/hesabim/KartAyrintisi.jsx';
-import KartHareketleri from './sayfalar/hesabim/KartHareketleri.jsx';
-import KartEkstreSayfasi from './sayfalar/hesabim/KartEkstreSayfasi.jsx';
-import KartLimitIslemleri from './sayfalar/hesabim/KartLimitIslemleri.jsx';
-import KartAyarlari from './sayfalar/hesabim/KartAyarlari.jsx';
-import OdemelerBolumu from './sayfalar/hesabim/OdemelerBolumu.jsx';
-import BirikimBolumu from './sayfalar/hesabim/BirikimBolumu.jsx';
+const KartListesi = lazy(() => import('./sayfalar/hesabim/KartListesi.jsx'));
+const KartAyrintisi = lazy(() => import('./sayfalar/hesabim/KartAyrintisi.jsx'));
+const KartHareketleri = lazy(() => import('./sayfalar/hesabim/KartHareketleri.jsx'));
+const KartEkstreSayfasi = lazy(() => import('./sayfalar/hesabim/KartEkstreSayfasi.jsx'));
+const KartLimitIslemleri = lazy(() => import('./sayfalar/hesabim/KartLimitIslemleri.jsx'));
+const KartAyarlari = lazy(() => import('./sayfalar/hesabim/KartAyarlari.jsx'));
+const OdemelerBolumu = lazy(() => import('./sayfalar/hesabim/OdemelerBolumu.jsx'));
+const BirikimBolumu = lazy(() => import('./sayfalar/hesabim/BirikimBolumu.jsx'));
 // Kredi notu ve ihtiyaç kredisi bölümü içe aktarılır.
-import KredilerBolumu from './sayfalar/hesabim/KredilerBolumu.jsx';
+const KredilerBolumu = lazy(() => import('./sayfalar/hesabim/KredilerBolumu.jsx'));
 // Serbest çalışan programı bölümü.
-import SerbestBolumu from './sayfalar/hesabim/SerbestBolumu.jsx';
-import DovizBolumu from './sayfalar/hesabim/DovizBolumu.jsx';
-import GuvenlikBolumu from './sayfalar/hesabim/GuvenlikBolumu.jsx';
+const SerbestBolumu = lazy(() => import('./sayfalar/hesabim/SerbestBolumu.jsx'));
+const DovizBolumu = lazy(() => import('./sayfalar/hesabim/DovizBolumu.jsx'));
+const GuvenlikBolumu = lazy(() => import('./sayfalar/hesabim/GuvenlikBolumu.jsx'));
 import SayfaBulunamadi from './sayfalar/SayfaBulunamadi.jsx';
 import { Yukleniyor } from './bilesenler/ortak.jsx';
 import { temaDegistir, useTema } from './tema.js';

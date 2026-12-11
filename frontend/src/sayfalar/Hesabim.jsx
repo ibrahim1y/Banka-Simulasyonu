@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { ApiHatasi, anahtariOku, anahtariYaz, apiAl, apiGonder } from '../api.js';
 import { yenileriBasaEkle } from '../bicim.js';
@@ -352,7 +352,10 @@ export default function Hesabim() {
           {/* Kumbara birikim, para üstü ve hedef kartı. */}
           {/* Müşterinin takma adını tanımlama, değiştirme ve kaldırma kartı. */}
           {/* Yatırım hesabının kendi sayfası var. */}
-          <Outlet context={baglam} />
+          {/* Bölüm parçası inerken yalnızca içerik alanında yükleniyor gösterilir; menü yerinde kalır. */}
+          <Suspense fallback={<Yukleniyor />}>
+            <Outlet context={baglam} />
+          </Suspense>
         </div>
       </div>
       {/* Sanal müşteriyi unutma onay penceresi. */}

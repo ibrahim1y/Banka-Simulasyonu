@@ -1297,6 +1297,94 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.assertEqual(net["net_kurus"], net["toplam_varlik_kurus"] - net["toplam_borc_kurus"])
         self.assertEqual(self.istemci.get("/api/ben/net-varlik").status_code, 401)
 
+    # KMH ancak yeterli not ve gelirle açılır; vadesiz limite kadar eksiye iner, eksi bakiyeden yatırıma
+    # para gönderilmez, ay başında geçen ayın gün sonu borçlarına faiz ve vergi işlenir; limit doluysa faiz bekler.
+    def test_kmh(self):
+        import kmh
+        from para import gun_baslangici, istanbul_saati
+        oz = self._al("/api/ben/kmh")
+        self.assertEqual((oz["acik"], oz["uygun"]), (False, False))
+        self.assertEqual(oz["yillik_maliyet_onbinde"], 9_066)  # (1 + 0,0425 * 1,3)^12 - 1
+        self.assertIn("gelir", oz["neden"] + " gelir")
+        self._gonder("/api/ben/kmh", {"limit_kurus": 10_000 * TL}, 422)
+
+        orijinal = kmh.en_yuksek_limit
+        kmh.en_yuksek_limit = lambda db, m, simdi: (20_000 * TL, None)
+        self.addCleanup(setattr, kmh, "en_yuksek_limit", orijinal)
+        self._gonder("/api/ben/kmh", {"limit_kurus": 25_000 * TL}, 422)
+        self._gonder("/api/ben/kmh", {"limit_kurus": 10_250 * TL}, 422)
+        self._gonder("/api/ben/kmh", {"limit_kurus": 10_000 * TL}, 204)
+        bakiye = self._bakiye(self.vadesiz["id"])
+        self.assertEqual(self._al("/api/ben/kmh")["kullanilabilir_kurus"], 10_000 * TL)
+
+        # Bakiyenin 4.000 TL üstü havale edilir; vadesiz eksiye iner, limit dışına çıkılamaz.
+        self.assertIn(self._havale(bakiye + 4_000 * TL)["karar"], ("ONAY", "UYARI"))
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), -4_000 * TL)
+        self.assertEqual(self._havale(6_001 * TL)["karar"], "RET")
+        ret = self._gonder("/api/ben/yatirim/gonder", {"kimlik": str(uuid.uuid4()), "tutar_kurus": 100 * TL})
+        self.assertEqual((ret["karar"], ret["kural_sonuclari"][0]["kural"]), ("RET", "KMH_YATIRIM"))
+        self._gonder("/api/ben/kmh", {"limit_kurus": 3_000 * TL}, 422)  # kullanılanın altına inemez
+        self._gonder("/api/ben/kmh", {"limit_kurus": 0}, 422)
+        oz = self._al("/api/ben/kmh")
+        self.assertEqual((oz["kullanilan_kurus"], oz["kullanilabilir_kurus"]), (4_000 * TL, 6_000 * TL))
+        net = self._al("/api/ben/net-varlik")
+        self.assertIn({"grup": "KMH", "ad": "Kredili mevduat (ek hesap)", "kurus": 4_000 * TL, "hesap_id": self.vadesiz["id"]},
+                      net["borclar"])
+        self.assertIn("ek hesap", next(b for b in self._al("/api/ben/kredi")["kredi_notu"]["bilesenler"]
+                                       if b["kod"] == "LIMIT")["aciklama"])
+
+        # Ayın ilk gününe kadar ilerlenir; faiz geçen ayın gün sonu borçlarından hesaplanır.
+        yerel = istanbul_saati(int(self.saat.zaman))
+        sonraki_ay = (yerel.replace(day=28) + __import__("datetime").timedelta(days=4)).replace(day=1, hour=1, minute=0)
+        self.saat.zaman = int(sonraki_ay.timestamp())
+        self.sim.ilerle(int(self.saat.zaman))
+        satir = self.sim.db.execute("SELECT * FROM kmh_faizleri").fetchone()
+        ay_basi = gun_baslangici(int(sonraki_ay.timestamp()))
+        gun = (ay_basi - gun_baslangici(int(sonraki_ay.timestamp()) - 40 * GUN)) // GUN
+        borclar = kmh.gun_sonu_borclari(self.sim.db, self.vadesiz["id"], ay_basi - gun * GUN, ay_basi)
+        self.assertGreater(sum(borclar), 0)
+        faiz = sum(borclar) * kmh.AYLIK_FAIZ_ONBINDE // (10_000 * 30)
+        self.assertEqual((satir["faiz_kurus"], satir["vergi_kurus"], satir["alinan_kurus"]),
+                         (faiz, faiz * 3 // 10, faiz + faiz * 3 // 10))
+        self.assertGreaterEqual(satir["faiz_kurus"], 4_000 * TL * 425 // (10_000 * 30))  # en az bir gün borç
+        self.assertEqual([tuple(r) for r in self.sim.db.execute(
+            "SELECT tur, tutar_kurus FROM islemler WHERE gonderen_hesap_id = ? AND aciklama LIKE 'KMH faizi%' ORDER BY id",
+            (self.vadesiz["id"],))], [("KREDI_FAIZI", faiz), ("KREDI_VERGISI", faiz * 3 // 10)])
+        self.assertIn("KMH faizi", self.sim.db.execute("SELECT mesaj FROM bildirimler ORDER BY id DESC").fetchone()[0])
+        self.assertEqual(self._al("/api/ben/kmh")["gecmis"][0]["faiz_kurus"], faiz)
+
+        # Limitin dibine inilirse sonraki ayın faizi alınamaz, bekler; bekleyen faiz varken KMH kapatılamaz.
+        kalan = self._al("/api/ben/kmh")["kullanilabilir_kurus"]
+        sonuc = self._havale(kalan)
+        if sonuc["karar"] == "ONAY_BEKLIYOR":  # aynı alıcıya tekrarlı havale onaya düşer
+            sonuc = self._gonder(f"/api/ben/bekleyen-islemler/{sonuc['bekleyen_id']}/onayla")
+        self.assertIn(sonuc["karar"], ("ONAY", "UYARI"))
+        self.saat.zaman = int((sonraki_ay.replace(day=28) + __import__("datetime").timedelta(days=4)).replace(day=1, hour=1)
+                              .timestamp())
+        self.sim.ilerle(int(self.saat.zaman))
+        oz = self._al("/api/ben/kmh")
+        self.assertEqual(oz["kullanilan_kurus"], 10_000 * TL)
+        self.assertGreater(oz["bekleyen_kurus"], 0)
+        self._gonder("/api/ben/kmh", {"limit_kurus": 0}, 422)
+
+        tablolar = ("kmh_hesaplari", "kmh_faizleri")
+        once = _ozet(self.sim.db), [self.sim.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), [yeniden.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]), once)
+        self.sim = yeniden
+
+    def test_kmh_limit_hesabi(self):
+        import kmh
+        import kredi
+        orijinal = kredi.kredi_notu
+        self.addCleanup(setattr, kredi, "kredi_notu", orijinal)
+        for skor, gelir, beklenen in ((1800, 30_000 * TL, 50_000 * TL), (1600, 10_300 * TL, 15_000 * TL),
+                                      (1200, 10_300 * TL, 10_000 * TL), (1000, 50_000 * TL, 0), (1800, 0, 0),
+                                      (1200, 900 * TL, 0)):
+            kredi.kredi_notu = lambda db, m, simdi, s=skor, g=gelir: {"skor": s, "aylik_gelir_kurus": g}
+            self.assertEqual(kmh.en_yuksek_limit(self.sim.db, 1, 0)[0], beklenen, (skor, gelir))
+        self.assertEqual(kmh.faiz_hesapla([3_000 * TL] * 30), (12_750 * TL // 100, 3_825 * TL // 100))
+
 
 @unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "TEST_DATABASE_URL tanımlı değil")
 class PostgresGunlukTestleri(unittest.TestCase):

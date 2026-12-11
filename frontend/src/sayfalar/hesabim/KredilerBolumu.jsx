@@ -22,6 +22,8 @@ import BolumBasligi from './BolumBasligi.jsx';
 // Serbest faizli kredi hesaplayıcı Birikim bölümünden buraya taşındı.
 import KrediHesaplayici from './KrediHesaplayici.jsx';
 import KrediNotuKarti from './KrediNotuKarti.jsx';
+// kredili mevduat hesabı (ek hesap) kartı.
+import KmhKarti from './KmhKarti.jsx';
 
 const VARSAYILAN_VADELER = [3, 6, 12, 24, 36];
 
@@ -687,6 +689,7 @@ export default function KredilerBolumu() {
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <div className="min-w-0 space-y-6">
               <KrediBasvuruFormu secenekler={kredi.secenekler} yenile={yenile} />
+              <KmhKarti yenile={yenile} />
 
               {/* Kurallar ve not aralıkları bilgi kutusu. */}
               <Kutu baslik="Kurallar ve faiz aralıkları">

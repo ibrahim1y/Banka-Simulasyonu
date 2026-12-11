@@ -500,7 +500,11 @@ def net_varlik(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
     varliklar, borclar = [], []
     for h in db.execute("SELECT id, ad, tur, bakiye_kurus FROM hesaplar WHERE musteri_id = ? ORDER BY id", (musteri_id,)):
         if h["tur"] in ("VADESIZ", "BIRIKIM", "VADELI"):
-            if h["tur"] == "VADESIZ" or h["bakiye_kurus"] != 0:
+            # Eksideki vadesiz hesap varlık değil KMH borcudur.
+            if h["tur"] == "VADESIZ" and h["bakiye_kurus"] < 0:
+                varliklar.append({"grup": "NAKIT", "ad": h["ad"], "kurus": 0, "hesap_id": h["id"]})
+                borclar.append({"grup": "KMH", "ad": "Kredili mevduat (ek hesap)", "kurus": -h["bakiye_kurus"], "hesap_id": h["id"]})
+            elif h["tur"] == "VADESIZ" or h["bakiye_kurus"] != 0:
                 grup = {"VADESIZ": "NAKIT", "BIRIKIM": "BIRIKIM", "VADELI": "BIRIKIM"}[h["tur"]]
                 varliklar.append({"grup": grup, "ad": h["ad"], "kurus": h["bakiye_kurus"], "hesap_id": h["id"]})
         elif h["tur"] in ("KREDI_KARTI", "KREDI") and h["bakiye_kurus"] < 0:

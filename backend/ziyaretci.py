@@ -174,6 +174,7 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("SERBEST_FATURA_IPTAL", self._serbest_fatura_iptal)
         sim.ziyaretci_olayi_tanimla("SERBEST_AVANS", self._serbest_avans)
         sim.ziyaretci_olayi_tanimla("SERBEST_YATIRIM_AYAR", self._serbest_yatirim_ayar)
+        sim.ziyaretci_olayi_tanimla("KMH_LIMIT", self._kmh_limit)
         sim.ziyaretci_olayi_tanimla("VADELI_BOZ", self._vadeli_boz)
         # Sanal kart açma ve silme.
         sim.ziyaretci_olayi_tanimla("SANAL_KART_AC", self._sanal_kart_ac)
@@ -424,6 +425,14 @@ class ZiyaretciServisi:
             self.db.execute("UPDATE serbest_faturalar SET durum = 'IPTAL', odeme_zamani = ? WHERE id = ?", (zaman, f["id"]))
 
     # Tampon fazlasını yatırıma aktarma ayarı.
+    # KMH'yi açma, limitini değiştirme ya da 0 ile kapatma.
+    def kmh_limit(self, musteri_id: int, limit_kurus: int) -> None:
+        self.sim.ziyaretci_olayi("KMH_LIMIT", {"musteri_id": musteri_id, "limit_kurus": limit_kurus})
+
+    def _kmh_limit(self, zaman: int, veri: dict) -> None:
+        import kmh
+        kmh.limit_ayarla(self.sim.motor, self.db, zaman, veri["musteri_id"], veri["limit_kurus"])
+
     def serbest_yatirim_ayar(self, musteri_id: int, aktif: bool, oran_onbinde: int) -> None:
         self.sim.ziyaretci_olayi("SERBEST_YATIRIM_AYAR", {"musteri_id": musteri_id, "aktif": aktif, "oran_onbinde": oran_onbinde})
 

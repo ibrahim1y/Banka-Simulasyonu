@@ -315,6 +315,22 @@ def post_serbest_aktar(istek: SerbestAktarimIstegi, m: int = Depends(musteri), s
 
 
 # Tampon fazlasını yatırıma aktarma ayarı.
+# Kredili mevduat hesabı (ek hesap).
+class KmhIstegi(BaseModel):
+    limit_kurus: int = Field(ge=0, le=10_000_000)
+
+
+@router.get("/ben/kmh")
+def get_kmh(m: int = Depends(musteri), db=Depends(okuma_db)):
+    import kmh
+    return kmh.ozet(db, m, sorgular.simulasyon_zamani(db))
+
+
+@router.post("/ben/kmh", status_code=204)
+def post_kmh(istek: KmhIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.kmh_limit, m, istek.limit_kurus)
+
+
 class SerbestYatirimAyarIstegi(BaseModel):
     aktif: bool
     oran_onbinde: int = Field(ge=1, le=10_000)

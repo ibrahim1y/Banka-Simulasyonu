@@ -182,6 +182,11 @@ class IslemMotoru:
                 sonuclar.append(KuralSonucu(
                     "YETERSIZ_BAKIYE", "RET", f"Yetersiz bakiye (kullanılabilir: {kurus_bicimle(kullanilabilir)})"))
 
+        # Kredili mevduattan (eksi bakiyeden) yatırım hesabına para gönderilmez.
+        if (istek.tur == "YATIRIM_GONDER" and gonderen["tur"] == "VADESIZ" and (gonderen["alt_sinir_kurus"] or 0) < 0
+                and gonderen["bakiye_kurus"] - istek.tutar_kurus < 0):
+            sonuclar.append(KuralSonucu("KMH_YATIRIM", "RET", "Ek hesaptaki (KMH) para yatırıma aktarılamaz"))
+
         if kart is not None:
             if kart["durum"] == "BLOKE":
                 sonuclar.append(KuralSonucu("KART_BLOKE", "RET", "Kart kullanıma kapalı"))

@@ -92,6 +92,8 @@ export const KURALLAR = {
   SIK_ISLEM: 'Sık işlem',
   GECE_YUKSEK_TUTAR: 'Gece yüksek tutar',
   TEKRARLI_HAVALE: 'Tekrarlı havale',
+  // ek hesaptaki paranın yatırıma gönderilmesi engellenir.
+  KMH_YATIRIM: 'Ek hesaptan yatırım',
 };
 
 // Onay bekleyen şüpheli havale kararı etiketlere eklendi.

@@ -115,12 +115,17 @@ def kredi_notu(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
 
     kart = db.execute("SELECT bakiye_kurus, alt_sinir_kurus FROM hesaplar WHERE musteri_id = ? AND tur = 'KREDI_KARTI'",
                       (musteri_id,)).fetchone()
-    if kart is None or not kart["alt_sinir_kurus"]:
+    # Açık KMH varsa kullanımı kart limitiyle birlikte değerlendirilir.
+    kmh_hesabi = db.execute("SELECT bakiye_kurus, alt_sinir_kurus FROM hesaplar WHERE musteri_id = ? AND tur = 'VADESIZ'"
+                            " AND alt_sinir_kurus < 0 ORDER BY id LIMIT 1", (musteri_id,)).fetchone()
+    limitler = [h for h in (kart, kmh_hesabi) if h is not None and h["alt_sinir_kurus"]]
+    if not limitler:
         puan, aciklama = 190, "Kredi kartınız yok."
     else:
-        oran = max(-kart["bakiye_kurus"], 0) * 100 // -kart["alt_sinir_kurus"]
+        oran = sum(max(-h["bakiye_kurus"], 0) for h in limitler) * 100 // sum(-h["alt_sinir_kurus"] for h in limitler)
         puan = 380 if oran < 30 else 285 if oran < 50 else 190 if oran < 70 else 95 if oran < 90 else 0
-        aciklama = f"Kart limitinizin %{oran} kadarı kullanılıyor; %30'un altı en iyisidir."
+        aciklama = (f"Kart limitinizin %{oran} kadarı kullanılıyor; %30'un altı en iyisidir." if kmh_hesabi is None else
+                    f"Kart ve ek hesap (KMH) limitlerinizin %{oran} kadarı kullanılıyor; %30'un altı en iyisidir.")
     bilesenler.append({"kod": "LIMIT", "ad": "Kart limiti kullanımı", "puan": puan, "en_cok": 380, "aciklama": aciklama})
 
     olusturma = db.execute("SELECT olusturma FROM musteriler WHERE id = ?", (musteri_id,)).fetchone()[0]

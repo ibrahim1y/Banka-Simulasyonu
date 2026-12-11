@@ -51,6 +51,13 @@ const BORC_GRUPLARI = [
     cubuk: 'bg-rose-400 dark:bg-rose-300',
     nokta: 'bg-rose-400 dark:bg-rose-300',
   },
+  // eksideki vadesiz hesap ek hesap (KMH) borcu olarak gösterilir.
+  {
+    kod: 'KMH',
+    ad: 'Ek hesap (KMH)',
+    cubuk: 'bg-orange-600 dark:bg-orange-500',
+    nokta: 'bg-orange-600 dark:bg-orange-400',
+  },
 ];
 
 const miktariBicimle = (miktar, birim) => {

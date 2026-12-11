@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 14
+SEMA_SURUMU = 15
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -26,7 +26,8 @@ SEMA_SURUMU = 14
 # Sürüm 13 yalnızca serbest_faturalar tablosunu ekler; sürüm 10, 11 ve 12 dosyaları yükseltilebilir.
 # Sürüm 14 yalnızca serbest_yatirim_ayarlari ve havuz_aktarimlari tablolarını ekler; sürüm 10-13
 # dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13)
+# Sürüm 15 yalnızca kmh_hesaplari ve kmh_faizleri tablolarını ekler; sürüm 10-14 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -549,6 +550,27 @@ CREATE TABLE IF NOT EXISTS havuz_aktarimlari (
     zaman INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS havuz_aktarimlari_musteri ON havuz_aktarimlari(musteri_id, zaman);
+
+-- Kredili mevduat hesabı. Limit, vadesiz hesabın alt sınırına da yazılır; limiti 0 olan satır kapanmış
+-- KMH'dir ama son ayın faizi işlenebilsin diye silinmez. Limit dolu olduğu için alınamayan faiz bekleyen olarak tutulur.
+CREATE TABLE IF NOT EXISTS kmh_hesaplari (
+    musteri_id INTEGER PRIMARY KEY REFERENCES musteriler(id),
+    limit_kurus INTEGER NOT NULL CHECK (limit_kurus >= 0),
+    bekleyen_faiz_kurus INTEGER NOT NULL DEFAULT 0 CHECK (bekleyen_faiz_kurus >= 0),
+    bekleyen_vergi_kurus INTEGER NOT NULL DEFAULT 0 CHECK (bekleyen_vergi_kurus >= 0),
+    acilis INTEGER NOT NULL,
+    guncelleme INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kmh_faizleri (
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    donem TEXT NOT NULL,
+    zaman INTEGER NOT NULL,
+    ortalama_borc_kurus INTEGER NOT NULL,
+    faiz_kurus INTEGER NOT NULL,
+    vergi_kurus INTEGER NOT NULL,
+    alinan_kurus INTEGER NOT NULL,
+    PRIMARY KEY (musteri_id, donem)
+);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

@@ -1438,6 +1438,51 @@ class ZiyaretciTestleri(unittest.TestCase):
         yeniden = self._sunucu(self.gunluk_deposu, self.saat)
         self.assertEqual(gece_kilidi.ozet(yeniden.db, m, int(self.saat.zaman)), ayar)
 
+    # Gider etiketi, alıcı kuralı, etiket başına aylık toplam ve yeniden oynatma.
+    def test_gider_etiketleri(self):
+        import etiket
+        harcama = {"kart_id": self.banka_karti["id"], "is_yeri_id": self.market["id"], "tutar_kurus": 120 * TL}
+        ilk = self._gonder("/api/ben/kart-harcama", harcama)["islem_id"]
+        havale = self._havale(300 * TL)["islem_id"]
+
+        # Gelen para, başkasının işlemi ve geçersiz etiket reddedilir.
+        gelen = self.sim.db.execute("SELECT id FROM islemler WHERE alan_hesap_id = ? ORDER BY id LIMIT 1",
+                                    (self.vadesiz["id"],)).fetchone()[0]
+        self._gonder(f"/api/ben/islemler/{gelen}/etiket", {"etiket": "Maaş"}, 422)
+        self._gonder("/api/ben/islemler/1/etiket", {"etiket": "Market"}, 422)
+        self._gonder(f"/api/ben/islemler/{ilk}/etiket", {"etiket": "x" * 25}, 422)
+
+        # Market harcaması kuralla, havale elle etiketlenir; aynı marketteki sonraki harcama kuraldan etiket alır.
+        self._gonder(f"/api/ben/islemler/{ilk}/etiket", {"etiket": "  Ev   alışverişi ", "kural": True}, 204)
+        self._gonder(f"/api/ben/islemler/{havale}/etiket", {"etiket": "Borç"}, 204)
+        ikinci = self._gonder("/api/ben/kart-harcama", harcama)["islem_id"]
+        hareketler = {h["id"]: h for h in self._al(f"/api/ben/hareketler?hesap_id={self.vadesiz['id']}")}
+        self.assertEqual((hareketler[ilk]["etiket"], hareketler[ilk]["etiket_kuraldan"]), ("Ev alışverişi", False))
+        self.assertEqual((hareketler[ikinci]["etiket"], hareketler[ikinci]["etiket_kuraldan"]), ("Ev alışverişi", True))
+        self.assertEqual(hareketler[havale]["etiket"], "Borç")
+        self.assertFalse(hareketler[gelen]["etiketlenebilir"])
+
+        oz = self._al("/api/ben/etiketler")
+        toplam = {e["etiket"]: e["bu_ay_kurus"] for e in oz["etiketler"]}
+        self.assertEqual(toplam, {"Ev alışverişi": 240 * TL, "Borç": 300 * TL})
+        self.assertEqual(len(oz["kurallar"]), 1)
+
+        # Elle verilen etiket kuraldan önce gelir; kural silinince kuraldan gelen etiket kalkar, elle verilen kalır.
+        self._gonder(f"/api/ben/islemler/{ikinci}/etiket", {"etiket": "Misafir"}, 204)
+        self._gonder(f"/api/ben/etiket-kurallari/{oz['kurallar'][0]['alan_hesap_id']}/sil", None, 204)
+        ucuncu = self._gonder("/api/ben/kart-harcama", harcama)["islem_id"]
+        hareketler = {h["id"]: h for h in self._al(f"/api/ben/hareketler?hesap_id={self.vadesiz['id']}")}
+        self.assertEqual(hareketler[ikinci]["etiket"], "Misafir")
+        self.assertIsNone(hareketler[ucuncu]["etiket"])
+        self._gonder(f"/api/ben/islemler/{havale}/etiket", {"etiket": ""}, 204)
+
+        # Etiketler günlükten yeniden kurulumda aynı kalır.
+        m = self.sim.db.execute("SELECT musteri_id FROM hesaplar WHERE id = ?", (self.vadesiz["id"],)).fetchone()[0]
+        once = etiket.ozet(self.sim.db, m, int(self.saat.zaman))
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual(etiket.ozet(yeniden.db, m, int(self.saat.zaman)), once)
+        self.assertEqual({e["etiket"] for e in once["etiketler"]}, {"Ev alışverişi", "Misafir"})
+
     # Dövizli fatura kesimi, avans kur payı, alış kuruyla tahsilat ve yeniden oynatma.
     def test_serbest_doviz_fatura(self):
         import doviz

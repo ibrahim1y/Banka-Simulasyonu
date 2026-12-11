@@ -80,7 +80,9 @@ class SemaTestleri(unittest.TestCase):
              "kmh_hesaplari", "kmh_faizleri",
              # gece kilidi ve izin fonu.
              "gece_kilitleri", "serbest_izin_fonlari", "serbest_izinler",
-             "serbest_doviz_faturalari"},
+             "serbest_doviz_faturalari",
+             # Gider etiketleri ve alıcı kuralları.
+             "islem_etiketleri", "etiket_kurallari"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):

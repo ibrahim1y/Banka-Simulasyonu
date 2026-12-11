@@ -1,5 +1,9 @@
 // Hesaplar ve hareketler bölümü: hesap listesi, takma ad, tüm hareketler ve harcama analizi.
 import { useOutletContext } from 'react-router';
+// Gider etiketleri özeti.
+import { useCallback, useEffect, useState } from 'react';
+import { apiAl } from '../../api.js';
+import EtiketOzeti from './EtiketOzeti.jsx';
 import { Kutu } from '../../bilesenler/ortak.jsx';
 import { gizliBicimle, useGizli } from '../../gizli.js';
 import { kurusuBicimle } from '../../para.js';
@@ -11,8 +15,18 @@ import TakmaAdKarti from './TakmaAdKarti.jsx';
 
 export default function HesaplarBolumu() {
   // KrediOzeti bağlantısı ve son ekstre bilgisi için ekstre bağlamdan alınır.
-  const { ben, hareketler, analiz, vadeli, ekstre, dahaFazla, sonaGelindi, eskilerYukleniyor, yenile } = useOutletContext();
+  const { ben, hareketler, analiz, vadeli, ekstre, dahaFazla, sonaGelindi, eskilerYukleniyor, yenile, etiketleriTazele } = useOutletContext();
   const gizli = useGizli();
+  // Etiket özeti ayrı getirilir; etiket değişince özet ve yüklü hareketlerin etiketleri yenilenir.
+  const [etiketOzeti, setEtiketOzeti] = useState(null);
+  const ozetiGetir = useCallback(() => apiAl('/api/ben/etiketler').then(setEtiketOzeti, () => {}), []);
+  useEffect(() => {
+    ozetiGetir();
+  }, [ozetiGetir, hareketler.length]);
+  const etiketDegisti = useCallback(() => {
+    ozetiGetir();
+    etiketleriTazele();
+  }, [ozetiGetir, etiketleriTazele]);
 
   const vadesiz = ben.hesaplar.find((h) => h.tur === 'VADESIZ');
   const kredi = ben.hesaplar.find((h) => h.tur === 'KREDI_KARTI');
@@ -42,6 +56,8 @@ export default function HesaplarBolumu() {
             dahaFazla={dahaFazla}
             sonaGelindi={sonaGelindi}
             yukleniyor={eskilerYukleniyor}
+            etiketDegisti={etiketDegisti}
+            etiketAdlari={etiketOzeti?.etiketler.map((e) => e.etiket) ?? []}
           />
         </div>
         <div className="min-w-0 space-y-5">
@@ -91,6 +107,7 @@ export default function HesaplarBolumu() {
               </ul>
             </Kutu>
           )}
+          <EtiketOzeti ozet={etiketOzeti} degisti={etiketDegisti} />
           <TakmaAdKarti takmaAd={ben.takma_ad} yenile={yenile} />
         </div>
       </div>

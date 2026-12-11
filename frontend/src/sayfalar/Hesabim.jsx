@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { ApiHatasi, anahtariOku, anahtariYaz, apiAl, apiGonder } from '../api.js';
 import { yenileriBasaEkle } from '../bicim.js';
+// Etiket alanlarını yüklü hareketlerle birleştirmek için.
+import { etiketleriBirlestir } from '../etiketler.js';
 // Sanal müşteriyi unutma işlemi için uygulama içi onay penceresi içe aktarılır.
 import OnayPenceresi from '../bilesenler/OnayPenceresi.jsx';
 import { HataKutusu, Yukleniyor } from '../bilesenler/ortak.jsx';
@@ -224,6 +226,16 @@ export default function Hesabim() {
     }
   };
 
+  // Etiket ya da kural değişince en yeni 100 hareketin etiketleri yenilenir; daha eskiler bir sonraki açılışta güncellenir.
+  const etiketleriTazele = async () => {
+    try {
+      const yeni = await apiAl('/api/ben/hareketler?adet=100');
+      setHareketler((onceki) => etiketleriBirlestir(onceki, yeni));
+    } catch {
+      // Yenileme başarısızsa etiketler sonraki otomatik yenilemede düzelir.
+    }
+  };
+
   const dahaFazla = async () => {
     const enEski = hareketler[hareketler.length - 1];
     setEskilerYukleniyor(true);
@@ -275,6 +287,8 @@ export default function Hesabim() {
 
   // Hesabım alt bölümleri arasında paylaşılan veri bağlamı.
   const baglam = {
+    // Etiket değişince yüklü hareketlerin etiketleri sunucudan yenilenir.
+    etiketleriTazele,
     ben,
     hareketler,
     analiz,

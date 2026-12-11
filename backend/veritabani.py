@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 17
+SEMA_SURUMU = 18
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -30,7 +30,8 @@ SEMA_SURUMU = 17
 # Sürüm 16 yalnızca gece_kilitleri, serbest_izin_fonlari ve serbest_izinler tablolarını ekler;
 # sürüm 10-15 dosyaları yükseltilebilir.
 # Sürüm 17 yalnızca serbest_doviz_faturalari tablosunu ekler; sürüm 10-16 dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14, 15, 16)
+# Sürüm 18 yalnızca islem_etiketleri ve etiket_kurallari tablolarını ekler; sürüm 10-17 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14, 15, 16, 17)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -547,6 +548,19 @@ CREATE TABLE IF NOT EXISTS serbest_doviz_faturalari (
     kesim_kuru_kurus INTEGER NOT NULL CHECK (kesim_kuru_kurus > 0),
     tahsil_kuru_kurus INTEGER,
     tahsil_tutar_kurus INTEGER
+);
+-- Müşterinin giderlerine verdiği etiketler. İşleme elle verilen etiket, aynı alıcının kuralından önce gelir.
+CREATE TABLE IF NOT EXISTS islem_etiketleri (
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    islem_id INTEGER NOT NULL REFERENCES islemler(id),
+    etiket TEXT NOT NULL,
+    PRIMARY KEY (musteri_id, islem_id)
+);
+CREATE TABLE IF NOT EXISTS etiket_kurallari (
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    alan_hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),
+    etiket TEXT NOT NULL,
+    PRIMARY KEY (musteri_id, alan_hesap_id)
 );
 
 -- Tampon fazlasının yatırıma aktarılması. Ayar müşteri başına tek satırdır; havuzdan platforma yapılan

@@ -14,7 +14,8 @@ const gunlereBol = (hareketler) => {
 };
 
 // Müşterinin hesap hareketleri, yeniden eskiye. Reddedilen işlemler de listelenir ama bakiyeyi etkilemez.
-export default function Hareketler({ hareketler, musteriId, dahaFazla, sonaGelindi, yukleniyor }) {
+// etiketDegisti ve etiketAdlari gider etiketleme için satırlara iletilir.
+export default function Hareketler({ hareketler, musteriId, dahaFazla, sonaGelindi, yukleniyor, etiketDegisti, etiketAdlari }) {
   return (
     <Kutu baslik="Hesap hareketleri">
       {hareketler.length === 0 ? (
@@ -25,7 +26,7 @@ export default function Hareketler({ hareketler, musteriId, dahaFazla, sonaGelin
             <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-400">{gun.baslik}</h3>
             <ul className="divide-y divide-slate-200 dark:divide-slate-800">
               {gun.liste.map((islem) => (
-                <IslemSatiri key={islem.id} islem={islem} musteriId={musteriId} />
+                <IslemSatiri key={islem.id} islem={islem} musteriId={musteriId} etiketDegisti={etiketDegisti} etiketAdlari={etiketAdlari} />
               ))}
             </ul>
           </div>

@@ -176,6 +176,9 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("SERBEST_YATIRIM_AYAR", self._serbest_yatirim_ayar)
         sim.ziyaretci_olayi_tanimla("KMH_LIMIT", self._kmh_limit)
         sim.ziyaretci_olayi_tanimla("GECE_KILIDI", self._gece_kilidi)
+        # Gider etiketi ve etiket kuralı.
+        sim.ziyaretci_olayi_tanimla("ETIKET", self._etiket)
+        sim.ziyaretci_olayi_tanimla("ETIKET_KURALI_SIL", self._etiket_kurali_sil)
         # Serbest çalışan izin fonu ve izin planlama olayları.
         sim.ziyaretci_olayi_tanimla("SERBEST_IZIN_AYAR", self._serbest_izin_ayar)
         sim.ziyaretci_olayi_tanimla("SERBEST_IZIN_PLANLA", self._serbest_izin_planla)
@@ -466,6 +469,24 @@ class ZiyaretciServisi:
                             " esik_kurus = excluded.esik_kurus, guncelleme = excluded.guncelleme",
                             (veri["musteri_id"], int(veri["aktif"]), veri["baslangic_saat"], veri["bitis_saat"],
                              veri["esik_kurus"], zaman))
+
+    # Gidere etiket verme ya da kaldırma; kural True ise aynı alıcının bütün giderleri etiketlenir.
+    def etiket(self, musteri_id: int, islem_id: int, etiket: str | None, kural: bool) -> None:
+        self.sim.ziyaretci_olayi("ETIKET", {"musteri_id": musteri_id, "islem_id": islem_id, "etiket": etiket, "kural": kural})
+
+    def _etiket(self, zaman: int, veri: dict) -> None:
+        import etiket
+        with self.db:
+            etiket.uygula(self.db, veri["musteri_id"], veri["islem_id"], veri.get("etiket"), bool(veri.get("kural")))
+
+    # Bir alıcının etiket kuralını kaldırır; daha önce elle verilen etiketler kalır.
+    def etiket_kurali_sil(self, musteri_id: int, alan_hesap_id: int) -> None:
+        self.sim.ziyaretci_olayi("ETIKET_KURALI_SIL", {"musteri_id": musteri_id, "alan_hesap_id": alan_hesap_id})
+
+    def _etiket_kurali_sil(self, zaman: int, veri: dict) -> None:
+        import etiket
+        with self.db:
+            etiket.kural_sil(self.db, veri["musteri_id"], veri["alan_hesap_id"])
 
     # KMH'yi açma, limitini değiştirme ya da 0 ile kapatma.
     def kmh_limit(self, musteri_id: int, limit_kurus: int) -> None:

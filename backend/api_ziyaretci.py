@@ -261,7 +261,31 @@ def get_harcama_analizi(db=Depends(okuma_db), m: int = Depends(musteri)):
 def get_hareketler(db=Depends(okuma_db), m: int = Depends(musteri), hesap_id: int | None = None, once: int | None = None,
                    adet: int = Query(30, ge=1, le=100), kart_id: int | None = None):
     # kart_id verilirse yalnız o kartla yapılan harcamalar gelir; müşteri süzgeci başkasının kartını engeller.
-    return sorgular.islemler(db, musteri_id=m, hesap_id=hesap_id, once=once, adet=adet, kart_id=kart_id)
+    # Giderlere müşterinin etiketi eklenir.
+    import etiket
+    return etiket.islemlere_ekle(db, m, sorgular.islemler(db, musteri_id=m, hesap_id=hesap_id, once=once, adet=adet, kart_id=kart_id))
+
+
+# Gider etiketleri: etiket başına bu ay ve geçen ayın gideri, kurallar.
+class EtiketIstegi(BaseModel):
+    etiket: str | None = Field(default=None, max_length=60)
+    kural: bool = False
+
+
+@router.get("/ben/etiketler")
+def get_etiketler(m: int = Depends(musteri), db=Depends(okuma_db)):
+    import etiket
+    return etiket.ozet(db, m, sorgular.simulasyon_zamani(db))
+
+
+@router.post("/ben/islemler/{islem_id}/etiket", status_code=204)
+def post_islem_etiketi(islem_id: int, istek: EtiketIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.etiket, m, islem_id, istek.etiket, istek.kural)
+
+
+@router.post("/ben/etiket-kurallari/{alan_hesap_id}/sil", status_code=204)
+def delete_etiket_kurali(alan_hesap_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.etiket_kurali_sil, m, alan_hesap_id)
 
 
 @router.get("/ben/bildirimler")

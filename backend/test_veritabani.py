@@ -73,7 +73,9 @@ class SemaTestleri(unittest.TestCase):
              # Serbest çalışan programı tabloları.
              "serbest_calisanlar", "serbest_tahsilatlar", "serbest_maaslar",
              # Serbest çalışanın faturaları.
-             "serbest_faturalar"},
+             "serbest_faturalar",
+             # tampon fazlasını yatırıma aktarma.
+             "serbest_yatirim_ayarlari", "havuz_aktarimlari"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):

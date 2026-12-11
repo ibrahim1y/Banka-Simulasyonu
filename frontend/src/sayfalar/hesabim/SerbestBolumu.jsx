@@ -31,6 +31,9 @@ import {
   yuzdeOnbindeCevir,
 } from '../../serbest.js';
 import BolumBasligi from './BolumBasligi.jsx';
+// gelir bağımlılığı kartı ve tampon fazlasını yatırıma aktarma ayarı.
+import SerbestBagimlilik from './SerbestBagimlilik.jsx';
+import SerbestYatirimAyari from './SerbestYatirimAyari.jsx';
 
 const MAAS_GUNLERI = Array.from({ length: 28 }, (_, i) => i + 1);
 
@@ -472,7 +475,9 @@ function OneriKarti({ veri, onGuncellendi }) {
 }
 
 // Gelir Havuzu tampon göstergesi ve hedef durumu kartı.
-function TamponKarti({ veri }) {
+function TamponKarti({ veri: ham }) {
+  // Tampon hedefi gelir bağımlılığına göre 6, 8 veya 10 haftadır.
+  const veri = { ...ham, tampon_hedef_hafta: ham.bagimlilik?.tampon_hedef_hafta ?? ham.tampon_hedef_hafta };
   const durum = tamponDurumu(veri.tampon_hafta_onda, veri.tampon_hedef_hafta, veri.tampon_alt_hafta);
   const renk = TAMPON_RENKLERI[durum];
   const doluluk = tamponDoluluk(veri.tampon_hafta_onda, veri.tampon_hedef_hafta);
@@ -1350,6 +1355,7 @@ export default function SerbestBolumu() {
 
             <OneriKarti veri={veri} onGuncellendi={hepsiniYenile} />
             <TamponKarti veri={veri} />
+            {veri.bagimlilik && <SerbestBagimlilik bagimlilik={veri.bagimlilik} tamponHaftaOnda={veri.tampon_hafta_onda} />}
             <KrediEtkisiKarti kredi={kredi} />
             <AylikGrafikKarti aylar={veri.aylar} />
             <FaturaKarti veri={veri} onIslem={hepsiniYenile} />
@@ -1360,6 +1366,13 @@ export default function SerbestBolumu() {
           <div className="min-w-0 space-y-6">
             <OdemeAlKarti veri={veri} onIslem={hepsiniYenile} />
             <AktarimKarti veri={veri} vadesiz={vadesiz} onIslem={hepsiniYenile} />
+            {veri.yatirim && (
+              <SerbestYatirimAyari
+                key={`${veri.yatirim.aktif}-${veri.yatirim.oran_onbinde}`}
+                yatirim={veri.yatirim}
+                yenile={hepsiniYenile}
+              />
+            )}
             <AyarlarKarti veri={veri} onGuncellendi={hepsiniYenile} onAyrildi={hepsiniYenile} />
           </div>
         </div>

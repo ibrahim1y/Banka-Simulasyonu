@@ -490,3 +490,41 @@ def kural_raporu(db: sqlite3.Connection) -> list[dict]:
         if s["kategori"]:
             k["kategoriler"][s["kategori"]] = k["kategoriler"].get(s["kategori"], 0) + 1
     return sorted(kurallar.values(), key=lambda k: -k["adet"])
+
+
+# Birleşik net varlık. Müşterinin bankadaki bütün hesapları, döviz ve altını (bankanın o günkü alış
+# kuruyla), yatırım platformuna net aktardığı tutar ile kart borcu, kredi borcu ve açık fatura avansları tek tabloda
+# toplanır. Platformdaki hisselerin piyasa değeri banka tarafından bilinmez; platforma aktarılan net tutar gösterilir.
+def net_varlik(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
+    import doviz
+    varliklar, borclar = [], []
+    for h in db.execute("SELECT id, ad, tur, bakiye_kurus FROM hesaplar WHERE musteri_id = ? ORDER BY id", (musteri_id,)):
+        if h["tur"] in ("VADESIZ", "BIRIKIM", "VADELI"):
+            if h["tur"] == "VADESIZ" or h["bakiye_kurus"] != 0:
+                grup = {"VADESIZ": "NAKIT", "BIRIKIM": "BIRIKIM", "VADELI": "BIRIKIM"}[h["tur"]]
+                varliklar.append({"grup": grup, "ad": h["ad"], "kurus": h["bakiye_kurus"], "hesap_id": h["id"]})
+        elif h["tur"] in ("KREDI_KARTI", "KREDI") and h["bakiye_kurus"] < 0:
+            borclar.append({"grup": "KART" if h["tur"] == "KREDI_KARTI" else "KREDI", "ad": h["ad"],
+                            "kurus": -h["bakiye_kurus"], "hesap_id": h["id"]})
+    for d in db.execute("SELECT birim, miktar FROM doviz_hesaplari WHERE musteri_id = ? AND miktar > 0 ORDER BY birim",
+                        (musteri_id,)):
+        alis = doviz.kurlar(d["birim"], simdi)[0]
+        varliklar.append({"grup": "DOVIZ", "ad": doviz.BIRIMLER[d["birim"]][0], "kurus": d["miktar"] * alis // 100,
+                          "birim": d["birim"], "miktar": d["miktar"], "kur_kurus": alis})
+    gonderilen, cekilen = db.execute(
+        "SELECT COALESCE(SUM(CASE WHEN yon = 'GONDER' AND durum IN ('BEKLIYOR', 'TAMAM') THEN tutar_kurus END), 0),"
+        " COALESCE(SUM(CASE WHEN yon = 'CEK' AND durum = 'TAMAM' THEN tutar_kurus END), 0)"
+        " FROM yatirim_aktarimlari WHERE musteri_id = ?", (musteri_id,)).fetchone()
+    if gonderilen > 0:
+        varliklar.append({"grup": "YATIRIM", "ad": "Yatırım platformuna net aktarılan", "kurus": max(gonderilen - cekilen, 0)})
+    avans = db.execute("SELECT COALESCE(SUM(avans_kurus), 0) FROM serbest_faturalar WHERE musteri_id = ?"
+                       " AND durum = 'BEKLIYOR' AND avans_kurus > 0", (musteri_id,)).fetchone()[0]
+    if avans > 0:
+        borclar.append({"grup": "AVANS", "ad": "Açık fatura avansları", "kurus": avans})
+    vergi = db.execute("SELECT h.bakiye_kurus FROM serbest_calisanlar s JOIN hesaplar h ON h.id = s.vergi_hesap_id"
+                       " WHERE s.musteri_id = ?", (musteri_id,)).fetchone()
+    toplam_varlik = sum(v["kurus"] for v in varliklar)
+    toplam_borc = sum(b["kurus"] for b in borclar)
+    return {"varliklar": varliklar, "borclar": borclar, "toplam_varlik_kurus": toplam_varlik, "toplam_borc_kurus": toplam_borc,
+            "net_kurus": toplam_varlik - toplam_borc, "vergiye_ayrilan_kurus": max(vergi[0], 0) if vergi else 0,
+            "zaman": simdi}

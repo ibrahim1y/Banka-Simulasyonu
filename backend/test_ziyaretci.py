@@ -1229,6 +1229,74 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.assertEqual((_ozet(yeniden.db), [yeniden.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]), once)
         self.sim = yeniden
 
+    # Gelirin %80'i tek kaynaktan gelince tampon hedefi 10 haftaya çıkar; hedefin ve bir aylık maaşın
+    # üstündeki fazlanın seçilen oranı ayda bir kez Gelir Havuzu'ndan yatırım platformuna gider, iadesi havuza döner.
+    def test_serbest_bagimlilik_ve_tampon_fazlasi(self):
+        self._gonder("/api/ben/serbest/ayar", {"tur": "SERBEST_MESLEK", "vergi_orani_onbinde": 2_000, "maas_kurus": 30_000 * TL,
+                                               "maas_gunu": 28, "beklenen_gelir_kurus": 0}, 204)
+        self._gonder("/api/ben/serbest/tahsilat", {"kaynak_adi": "Mavi Ajans", "tutar_kurus": 240_000 * TL})
+        self.assertFalse(self._al("/api/ben/serbest")["bagimlilik"]["degerlendirildi"])  # en az 3 tahsilat gerekir
+        self._gonder("/api/ben/serbest/tahsilat", {"kaynak_adi": "  mavi   AJANS ", "tutar_kurus": 80_000 * TL})
+        self._gonder("/api/ben/serbest/tahsilat", {"kaynak_adi": "Kuzey Yazılım", "tutar_kurus": 80_000 * TL})
+        oz = self._al("/api/ben/serbest")
+        b = oz["bagimlilik"]
+        self.assertEqual((b["degerlendirildi"], b["en_buyuk_kaynak"], b["pay_onbinde"], b["kaynak_sayisi"], b["tampon_hedef_hafta"]),
+                         (True, "Mavi Ajans", 8_000, 2, 10))
+        self.assertEqual(self._al("/api/ben/kredi")["kredi_notu"]["nakit_akisi"]["tampon_hedef_hafta"], 10)
+
+        # Havuz 320.000 TL; korunan 10 haftalık maaş + 1 maaş. %50 oranla fazlanın yarısı, 100 TL'ye yuvarlanır.
+        havuz = oz["havuz"]["hesap_id"]
+        self.assertEqual(self._bakiye(havuz), 320_000 * TL)
+        self.assertEqual(oz["yatirim"]["aktarilabilir_kurus"], 0)  # ayar kapalı
+        self._gonder("/api/ben/serbest/yatirim-ayar", {"aktif": True, "oran_onbinde": 3_000}, 422)
+        self._gonder("/api/ben/serbest/yatirim-ayar", {"aktif": True, "oran_onbinde": 5_000}, 204)
+        y = self._al("/api/ben/serbest")["yatirim"]
+        korunan = 10 * (30_000 * TL * 12 // 52) + 30_000 * TL
+        fazla = 320_000 * TL - korunan
+        self.assertEqual((y["korunan_kurus"], y["fazla_kurus"]), (korunan, fazla))
+        tutar = fazla // 2 // (100 * TL) * (100 * TL)
+        self.assertEqual(y["aktarilabilir_kurus"], tutar)
+
+        gonder = lambda kimlik, t, kod=200: self._gonder("/api/ben/yatirim/gonder",
+                                                       {"kimlik": kimlik, "tutar_kurus": t, "havuz": True}, kod)
+        gonder(str(uuid.uuid4()), tutar - 100 * TL, 422)  # tutar güncel değil
+        vadesiz = self._bakiye(self.vadesiz["id"])
+        kimlik = str(uuid.uuid4())
+        self.assertEqual(gonder(kimlik, tutar)["durum"], "BEKLIYOR")
+        self.assertEqual((self._bakiye(havuz), self._bakiye(self.vadesiz["id"])), (320_000 * TL - tutar, vadesiz))
+        y = self._al("/api/ben/serbest")["yatirim"]
+        self.assertEqual((y["bu_ay_aktarilan_kurus"], y["aktarilabilir_kurus"]), (tutar, 0))
+        gonder(str(uuid.uuid4()), tutar, 422)  # ayda bir kez
+        # Platform parayı alamazsa iade havuza döner ve bu ay yeniden aktarılabilir.
+        self._gonder(f"/api/ben/yatirim/{kimlik}/vazgec")
+        self.assertEqual((self._bakiye(havuz), self._bakiye(self.vadesiz["id"])), (320_000 * TL, vadesiz))
+        self.assertEqual(self._al("/api/ben/serbest")["yatirim"]["aktarilabilir_kurus"], tutar)
+        ikinci = str(uuid.uuid4())
+        gonder(ikinci, tutar)
+        self._gonder(f"/api/ben/yatirim/{ikinci}/tamamla")
+        self._gonder("/api/ben/serbest/yatirim-ayar", {"aktif": False, "oran_onbinde": 5_000}, 204)
+        self.assertFalse(self._al("/api/ben/serbest")["yatirim"]["aktif"])
+
+        # Net varlıkta platforma aktarılan tutar görünür; havuz azalmıştır.
+        net = self._al("/api/ben/net-varlik")
+        self.assertIn({"grup": "YATIRIM", "ad": "Yatırım platformuna net aktarılan", "kurus": tutar}, net["varliklar"])
+        self.assertEqual(net["net_kurus"], net["toplam_varlik_kurus"] - net["toplam_borc_kurus"])
+        self.assertEqual(net["vergiye_ayrilan_kurus"], 80_000 * TL)
+
+        tablolar = ("serbest_yatirim_ayarlari", "havuz_aktarimlari", "yatirim_aktarimlari")
+        once = _ozet(self.sim.db), [self.sim.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((_ozet(yeniden.db), [yeniden.db.execute(f"SELECT * FROM {t}").fetchall() for t in tablolar]), once)
+        self.sim = yeniden
+
+    # Net varlık döviz ve altını alış kuruyla, kredi kartı borcunu borç olarak sayar.
+    def test_net_varlik(self):
+        net = self._al("/api/ben/net-varlik")
+        nakit = next(v for v in net["varliklar"] if v["grup"] == "NAKIT")
+        self.assertEqual(nakit["kurus"], self._bakiye(self.vadesiz["id"]))
+        self.assertEqual(net["net_kurus"], net["toplam_varlik_kurus"] - net["toplam_borc_kurus"])
+        self.assertEqual(self.istemci.get("/api/ben/net-varlik").status_code, 401)
+
 
 @unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "TEST_DATABASE_URL tanımlı değil")
 class PostgresGunlukTestleri(unittest.TestCase):

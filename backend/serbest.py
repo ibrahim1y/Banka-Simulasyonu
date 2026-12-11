@@ -262,6 +262,9 @@ def ozet(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
         "son_tahsilatlar": tahsilatlar,
         "son_maaslar": maaslar,
         "faturalar": faturalar(db, musteri_id, simdi),
+        # gelir bağımlılığı ve tampon fazlasının yatırıma aktarımı.
+        "bagimlilik": bagimlilik(db, musteri_id, simdi),
+        "yatirim": yatirima_aktarilabilir(db, musteri_id, simdi),
     }
 
 
@@ -294,20 +297,22 @@ def nakit_akisi(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict | N
         return None
     from islem_motoru import GUN
     tampon = tampon_hafta_onda(s["havuz_kurus"], s["maas_kurus"])
+    # Tampon hedefi gelirin tek kaynağa bağımlılığına göre 6, 8 veya 10 haftadır.
+    hedef = bagimlilik(db, musteri_id, simdi)["tampon_hedef_hafta"]
     ayrilan = db.execute("SELECT COALESCE(SUM(vergi_payi_kurus), 0) FROM serbest_tahsilatlar WHERE musteri_id = ?"
                          " AND zaman > ? AND zaman <= ?", (musteri_id, simdi - NAKIT_PENCERESI_GUN * GUN, simdi)).fetchone()[0]
     notlar, ceza = [], 0
     if tampon < TAMPON_ALT_HAFTA * 10:
         ceza += TAMPON_ZAYIF_CEZASI
         notlar.append(f"Gelir Havuzu'ndaki tampon {TAMPON_ALT_HAFTA} haftalık maaşın altında.")
-    elif tampon < TAMPON_HEDEF_HAFTA * 10:
+    elif tampon < hedef * 10:
         ceza += TAMPON_ORTA_CEZASI
-        notlar.append(f"Gelir Havuzu'ndaki tampon {TAMPON_HEDEF_HAFTA} haftalık hedefin altında.")
+        notlar.append(f"Gelir Havuzu'ndaki tampon {hedef} haftalık hedefin altında.")
     vergi_korunuyor = ayrilan == 0 or s["vergi_kurus"] * 10_000 >= ayrilan * VERGI_KORUMA_ONBINDE
     if not vergi_korunuyor:
         ceza += VERGI_CEZASI
         notlar.append("Vergi ve Prim Kumbarası'nda son 3 ayda ayrılan payın yarısı bile kalmadı.")
-    return {"tampon_hafta_onda": tampon, "tampon_hedef_hafta": TAMPON_HEDEF_HAFTA, "vergi_bakiye_kurus": s["vergi_kurus"],
+    return {"tampon_hafta_onda": tampon, "tampon_hedef_hafta": hedef, "vergi_bakiye_kurus": s["vergi_kurus"],
             "son_uc_ay_vergi_payi_kurus": ayrilan, "vergi_korunuyor": vergi_korunuyor, "puan_dusumu": ceza, "notlar": notlar}
 
 
@@ -444,6 +449,115 @@ def faturalar(db: sqlite3.Connection, musteri_id: int, simdi: int) -> list[dict]
             satir["avans_onizleme"] = avans_degerlendir(db, musteri_id, simdi, f)
         sonuc.append(satir)
     return sonuc
+
+
+# ---------- müşteri bağımlılığı riski ----------
+# Son 6 ayda havuza gelen iş gelirinin büyük kısmı tek bir kaynaktan geliyorsa o kaynak gecikince ya da işi kesince
+# gelir birden durur. Bu yüzden en büyük kaynağın payı %60'ı geçince tampon hedefi 8, %80'i geçince 10 haftaya çıkar.
+# Kaynak adları boşluk ve harf büyüklüğü gözetilmeden karşılaştırılır; fatura ödemesi aynı karşı tarafın geliri sayılır.
+# Değerlendirme için en az 3 tahsilat gerekir; daha azında hedef 6 hafta kalır.
+BAGIMLILIK_PENCERESI_GUN = 182
+BAGIMLILIK_EN_AZ_TAHSILAT = 3
+BAGIMLILIK_ESIKLERI = ((8_000, 10), (6_000, 8))  # (en büyük kaynağın en az payı, onbinde) -> tampon hedefi (hafta)
+FATURA_EKI = " fatura ödemesi"
+
+
+def kaynak_anahtari(kaynak_adi: str) -> str:
+    ad = " ".join(kaynak_adi.split())
+    if ad.endswith(FATURA_EKI):
+        ad = ad[:-len(FATURA_EKI)]
+    return ad.casefold()
+
+
+def bagimlilik(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
+    """Son 6 ayın gelirinde en büyük kaynağın payı ve buna göre tampon hedefi."""
+    from islem_motoru import GUN
+    toplamlar: dict[str, int] = {}
+    adlar: dict[str, str] = {}
+    adet = 0
+    for kaynak_adi, tutar in db.execute(
+            "SELECT kaynak_adi, tutar_kurus FROM serbest_tahsilatlar WHERE musteri_id = ? AND zaman > ? AND zaman <= ?"
+            " ORDER BY zaman, id", (musteri_id, simdi - BAGIMLILIK_PENCERESI_GUN * GUN, simdi)):
+        anahtar = kaynak_anahtari(kaynak_adi)
+        toplamlar[anahtar] = toplamlar.get(anahtar, 0) + tutar
+        adlar.setdefault(anahtar, " ".join(kaynak_adi.split()).removesuffix(FATURA_EKI))
+        adet += 1
+    toplam = sum(toplamlar.values())
+    sonuc = {"degerlendirildi": False, "tahsilat_sayisi": adet, "kaynak_sayisi": len(toplamlar),
+             "en_buyuk_kaynak": None, "pay_onbinde": 0, "tampon_hedef_hafta": TAMPON_HEDEF_HAFTA,
+             "esikler": [{"pay_onbinde": e, "hafta": h} for e, h in BAGIMLILIK_ESIKLERI],
+             "en_az_tahsilat": BAGIMLILIK_EN_AZ_TAHSILAT}
+    if adet < BAGIMLILIK_EN_AZ_TAHSILAT or toplam <= 0:
+        return sonuc
+    # Eşit paylarda alfabetik ilk kaynak seçilir; sonuç her hesaplamada aynıdır.
+    anahtar, tutar = min(toplamlar.items(), key=lambda k: (-k[1], k[0]))
+    pay = tutar * 10_000 // toplam
+    hedef = next((h for e, h in BAGIMLILIK_ESIKLERI if pay >= e), TAMPON_HEDEF_HAFTA)
+    return {**sonuc, "degerlendirildi": True, "en_buyuk_kaynak": adlar[anahtar], "pay_onbinde": pay,
+            "tampon_hedef_hafta": hedef}
+
+
+# ---------- tampon fazlasını yatırıma aktarma ----------
+# Müşteri isterse Gelir Havuzu'nda tampon hedefinin ve bir aylık maaşın üstünde kalan paranın seçtiği oranı
+# (%25, %50 veya %100) ayda bir kez yatırım platformuna gönderilir. Açık fatura avansları havuzda dursa da müşterinin
+# parası değildir, fazladan düşülür. Aktarım platform açıkken yapılır; platform parayı alamazsa iade havuza döner.
+YATIRIM_ORANLARI = (2_500, 5_000, 10_000)
+YATIRIM_EN_AZ_KURUS = 1_000 * TL
+
+
+def yatirim_ayari(db: sqlite3.Connection, musteri_id: int):
+    return db.execute("SELECT * FROM serbest_yatirim_ayarlari WHERE musteri_id = ?", (musteri_id,)).fetchone()
+
+
+def yatirim_ayari_denetimi(veri: dict) -> None:
+    if not isinstance(veri.get("aktif"), bool):
+        raise GecersizIstek("Geçersiz ayar")
+    if veri["aktif"] and veri.get("oran_onbinde") not in YATIRIM_ORANLARI:
+        raise GecersizIstek("Aktarım oranı %25, %50 veya %100 olmalı")
+
+
+def bu_ayki_havuz_aktarimi(db: sqlite3.Connection, musteri_id: int, simdi: int) -> int:
+    """Bu takvim ayında havuzdan platforma gönderilen (bekleyen ya da tamamlanan) tutar."""
+    yerel = istanbul_saati(simdi)
+    ay_basi = int(yerel.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
+    return db.execute("SELECT COALESCE(SUM(y.tutar_kurus), 0) FROM havuz_aktarimlari h JOIN yatirim_aktarimlari y"
+                      " ON y.kimlik = h.kimlik WHERE h.musteri_id = ? AND h.zaman >= ? AND y.durum IN ('BEKLIYOR', 'TAMAM')",
+                      (musteri_id, ay_basi)).fetchone()[0]
+
+
+def yatirima_aktarilabilir(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
+    ayar = yatirim_ayari(db, musteri_id)
+    aktif, oran = (bool(ayar["aktif"]), ayar["oran_onbinde"]) if ayar is not None else (False, YATIRIM_ORANLARI[1])
+    sonuc = {"aktif": aktif, "oran_onbinde": oran, "oranlar": list(YATIRIM_ORANLARI), "en_az_kurus": YATIRIM_EN_AZ_KURUS,
+             "korunan_kurus": 0, "fazla_kurus": 0, "aktarilabilir_kurus": 0, "bu_ay_aktarilan_kurus": 0}
+    s = katilim(db, musteri_id)
+    if s is None or not s["aktif"]:
+        return sonuc
+    hedef = bagimlilik(db, musteri_id, simdi)["tampon_hedef_hafta"]
+    korunan = hedef * haftalik(s["maas_kurus"]) + s["maas_kurus"] + _acik_avanslar(db, musteri_id)[1]
+    fazla = max(s["havuz_kurus"] - korunan, 0)
+    aktarilan = bu_ayki_havuz_aktarimi(db, musteri_id, simdi)
+    tutar = 0
+    if aktif and aktarilan == 0:
+        tutar = fazla * oran // 10_000
+        tutar -= tutar % (100 * TL)
+        if tutar < YATIRIM_EN_AZ_KURUS:
+            tutar = 0
+    return {**sonuc, "korunan_kurus": korunan, "fazla_kurus": fazla, "aktarilabilir_kurus": tutar,
+            "bu_ay_aktarilan_kurus": aktarilan}
+
+
+def havuz_aktarim_denetimi(db: sqlite3.Connection, musteri_id: int, simdi: int, tutar: int) -> None:
+    """Havuzdan platforma gönderilecek tutar bu ayın aktarılabilir tutarına eşit olmalı."""
+    durum = yatirima_aktarilabilir(db, musteri_id, simdi)
+    if not durum["aktif"]:
+        raise GecersizIstek("Tampon fazlasını yatırıma aktarma kapalı")
+    if durum["bu_ay_aktarilan_kurus"] > 0:
+        raise GecersizIstek("Bu ay tampon fazlası zaten yatırıma aktarıldı")
+    if durum["aktarilabilir_kurus"] == 0:
+        raise GecersizIstek("Tampon hedefinin üstünde aktarılacak fazla yok")
+    if tutar != durum["aktarilabilir_kurus"]:
+        raise GecersizIstek("Aktarım tutarı güncel değil, sayfayı yenileyin")
 
 
 # ---------- planlama ----------

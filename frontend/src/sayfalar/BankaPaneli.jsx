@@ -13,6 +13,8 @@ import KuralLaboratuvari from './panel/KuralLaboratuvari.jsx';
 import MusteriGruplari from './panel/MusteriGruplari.jsx';
 // Banka paneline ayrıntılı kural raporu kartı eklendi.
 import KuralRaporu from './panel/KuralRaporu.jsx';
+// kara para senaryoları ve para akış ağı.
+import AmlSenaryolari from './panel/AmlSenaryolari.jsx';
 
 // Özet rakamlar ve grafikler yarım dakikada bir yenilenir; canlı akış kendi bağlantısıyla anında gelir.
 const YENILEME_ARALIGI_MS = 30_000;
@@ -120,6 +122,9 @@ export default function BankaPaneli() {
 
       {/* Banka paneline kural eşiklerini deneme bölümü eklendi. */}
       <KuralLaboratuvari />
+
+      {/* kara para örüntüleri ve para akış ağı. */}
+      <AmlSenaryolari />
 
       {seciliMusteri && <MusteriDetayi musteriId={seciliMusteri} kapat={kapat} />}
     </div>

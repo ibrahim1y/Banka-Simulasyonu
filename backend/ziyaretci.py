@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import secrets
+from dataclasses import replace
 
 from isimler import ERKEK_ADLARI, HAVALE_ACIKLAMALARI, KADIN_ADLARI, SEHIRLER, SOYADLARI
 from islem_motoru import GUN, GecersizIstek, IslemIstegi, IslemSonucu
@@ -172,6 +173,7 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("SERBEST_FATURA_EKLE", self._serbest_fatura_ekle)
         sim.ziyaretci_olayi_tanimla("SERBEST_FATURA_IPTAL", self._serbest_fatura_iptal)
         sim.ziyaretci_olayi_tanimla("SERBEST_AVANS", self._serbest_avans)
+        sim.ziyaretci_olayi_tanimla("SERBEST_YATIRIM_AYAR", self._serbest_yatirim_ayar)
         sim.ziyaretci_olayi_tanimla("VADELI_BOZ", self._vadeli_boz)
         # Sanal kart açma ve silme.
         sim.ziyaretci_olayi_tanimla("SANAL_KART_AC", self._sanal_kart_ac)
@@ -279,13 +281,17 @@ class ZiyaretciServisi:
     def bildirimler_okundu(self, musteri_id: int) -> None:
         self.sim.ziyaretci_olayi("BILDIRIMLER_OKUNDU", {"musteri_id": musteri_id})
 
-    def yatirim_gonder(self, musteri_id: int, kimlik: str, tutar_kurus: int, otomatik: bool = False) -> AktarimSonucu:
+    def yatirim_gonder(self, musteri_id: int, kimlik: str, tutar_kurus: int, otomatik: bool = False,
+                       havuz: bool = False) -> AktarimSonucu:
         """Parayı vadesiz hesaptan düşer; platform onaylayana kadar aktarım bekler."""
         veri = {"musteri_id": musteri_id, "kimlik": kimlik, "tutar_kurus": tutar_kurus}
         # Platformun düzenli yatırım için istediği aktarım otomatik izne ve aylık sınırına bağlıdır.
         # Alan yalnızca otomatik aktarımda yazılır; eski olaylar değişmeden yeniden oynatılır.
         if otomatik:
             veri["otomatik"] = True
+        # Tampon fazlası vadesiz hesaptan değil Gelir Havuzu'ndan gider. Alan yalnızca bu aktarımda yazılır.
+        if havuz:
+            veri["havuz"] = True
         return self.sim.ziyaretci_olayi("YATIRIM_GONDER", veri)
 
     def yatirim_cek(self, musteri_id: int, kimlik: str, tutar_kurus: int) -> AktarimSonucu:
@@ -416,6 +422,19 @@ class ZiyaretciServisi:
             raise GecersizIstek("Avans alınmış fatura iptal edilemez")
         with self.db:
             self.db.execute("UPDATE serbest_faturalar SET durum = 'IPTAL', odeme_zamani = ? WHERE id = ?", (zaman, f["id"]))
+
+    # Tampon fazlasını yatırıma aktarma ayarı.
+    def serbest_yatirim_ayar(self, musteri_id: int, aktif: bool, oran_onbinde: int) -> None:
+        self.sim.ziyaretci_olayi("SERBEST_YATIRIM_AYAR", {"musteri_id": musteri_id, "aktif": aktif, "oran_onbinde": oran_onbinde})
+
+    def _serbest_yatirim_ayar(self, zaman: int, veri: dict) -> None:
+        self._serbest_katilim(veri["musteri_id"])
+        serbest.yatirim_ayari_denetimi(veri)
+        with self.db:
+            self.db.execute("INSERT INTO serbest_yatirim_ayarlari (musteri_id, aktif, oran_onbinde, guncelleme) VALUES (?, ?, ?, ?)"
+                            " ON CONFLICT(musteri_id) DO UPDATE SET aktif = excluded.aktif, oran_onbinde = excluded.oran_onbinde,"
+                            " guncelleme = excluded.guncelleme",
+                            (veri["musteri_id"], int(veri["aktif"]), veri["oran_onbinde"], zaman))
 
     def _serbest_avans(self, zaman: int, veri: dict) -> dict:
         self._serbest_katilim(veri["musteri_id"])
@@ -742,9 +761,16 @@ class ZiyaretciServisi:
         m, tutar = veri["musteri_id"], veri["tutar_kurus"]
         if veri.get("otomatik"):
             self._otomatik_sinir_denetimi(zaman, m, tutar)
+        # Tampon fazlası bu ayki aktarılabilir tutar kadar, Gelir Havuzu'ndan gönderilir.
+        kaynak_hesap, aciklama = self._vadesiz(m), "Yatırım hesabına aktarım"
+        if veri.get("havuz"):
+            if veri.get("otomatik"):
+                raise GecersizIstek("Geçersiz aktarım")
+            serbest.havuz_aktarim_denetimi(self.db, m, zaman, tutar)
+            kaynak_hesap, aciklama = self._serbest_katilim(m)["havuz_hesap_id"], "Tampon fazlasının yatırım hesabına aktarımı"
         sonuc = self.sim.motor.isle(
-            IslemIstegi(zaman, "YATIRIM_GONDER", "ZIYARETCI", self._vadesiz(m), self._yatirim_hesabi(zaman), tutar,
-                        "Yatırım hesabına aktarım", musteri_id=m),
+            IslemIstegi(zaman, "YATIRIM_GONDER", "ZIYARETCI", kaynak_hesap, self._yatirim_hesabi(zaman), tutar,
+                        aciklama, musteri_id=m),
             self.sim.motor.yatirim_limitleri(m, "GONDER", tutar, zaman))
         if sonuc.karar == "RET":
             return AktarimSonucu(sonuc.islem_id, sonuc.karar, sonuc.kural_sonuclari, None)
@@ -755,6 +781,9 @@ class ZiyaretciServisi:
             if veri.get("otomatik"):
                 self.db.execute("INSERT INTO otomatik_aktarimlar (kimlik, musteri_id, tutar_kurus, zaman) VALUES (?, ?, ?, ?)",
                                 (veri["kimlik"], m, tutar, zaman))
+            if veri.get("havuz"):
+                self.db.execute("INSERT INTO havuz_aktarimlari (kimlik, musteri_id, zaman) VALUES (?, ?, ?)",
+                                (veri["kimlik"], m, zaman))
         return AktarimSonucu(sonuc.islem_id, sonuc.karar, sonuc.kural_sonuclari, "BEKLIYOR")
 
     # İzin yoksa veya bu ayki otomatik aktarımlarla sınır aşılıyorsa aktarım yapılmaz.
@@ -899,8 +928,14 @@ class ZiyaretciServisi:
             with self.db:
                 self.db.execute("UPDATE yatirim_aktarimlari SET durum = 'IPTAL' WHERE kimlik = ?", (a["kimlik"],))
             return AktarimSonucu(None, "ONAY", [], "IPTAL")
-        iade = self.sim.motor.isle(self._cekim_istegi(
-            zaman, a["musteri_id"], a["tutar_kurus"], "YATIRIM_IADE", "Yatırım hesabına aktarımın iadesi"))
+        iade_istegi = self._cekim_istegi(
+            zaman, a["musteri_id"], a["tutar_kurus"], "YATIRIM_IADE", "Yatırım hesabına aktarımın iadesi")
+        # Havuzdan gönderilen tampon fazlası havuza iade edilir.
+        if self.db.execute("SELECT 1 FROM havuz_aktarimlari WHERE kimlik = ?", (a["kimlik"],)).fetchone() is not None:
+            s = serbest.katilim(self.db, a["musteri_id"])
+            if s is not None:
+                iade_istegi = replace(iade_istegi, alan_hesap_id=s["havuz_hesap_id"])
+        iade = self.sim.motor.isle(iade_istegi)
         with self.db:
             self.db.execute("UPDATE yatirim_aktarimlari SET durum = 'IADE', iade_islem_id = ? WHERE kimlik = ?",
                             (iade.islem_id, a["kimlik"]))

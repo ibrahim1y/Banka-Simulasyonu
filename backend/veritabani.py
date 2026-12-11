@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 13
+SEMA_SURUMU = 14
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -24,7 +24,9 @@ SEMA_SURUMU = 13
 # Sürüm 11 yalnızca kart_limit_talepleri tablosunu ekler; sürüm 10 dosyaları yükseltilebilir.
 # Sürüm 12 yalnızca serbest çalışan programının tablolarını ekler; sürüm 10 ve 11 dosyaları yükseltilebilir.
 # Sürüm 13 yalnızca serbest_faturalar tablosunu ekler; sürüm 10, 11 ve 12 dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (10, 11, 12)
+# Sürüm 14 yalnızca serbest_yatirim_ayarlari ve havuz_aktarimlari tablolarını ekler; sürüm 10-13
+# dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -532,6 +534,21 @@ CREATE TABLE IF NOT EXISTS serbest_faturalar (
     odeme_zamani INTEGER
 );
 CREATE INDEX IF NOT EXISTS serbest_faturalar_musteri ON serbest_faturalar(musteri_id, durum);
+
+-- Tampon fazlasının yatırıma aktarılması. Ayar müşteri başına tek satırdır; havuzdan platforma yapılan
+-- her aktarım ayrıca kaydedilir, iade havuza döner.
+CREATE TABLE IF NOT EXISTS serbest_yatirim_ayarlari (
+    musteri_id INTEGER PRIMARY KEY REFERENCES musteriler(id),
+    aktif INTEGER NOT NULL CHECK (aktif IN (0, 1)),
+    oran_onbinde INTEGER NOT NULL CHECK (oran_onbinde > 0 AND oran_onbinde <= 10000),
+    guncelleme INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS havuz_aktarimlari (
+    kimlik TEXT PRIMARY KEY REFERENCES yatirim_aktarimlari(kimlik),
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    zaman INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS havuz_aktarimlari_musteri ON havuz_aktarimlari(musteri_id, zaman);
 
 -- Simülasyonun kendi durumu: tohum değeri, geçmişin bittiği an, en son işlenen an gibi anahtar-değer çiftleri.
 CREATE TABLE IF NOT EXISTS simulasyon_durumu (

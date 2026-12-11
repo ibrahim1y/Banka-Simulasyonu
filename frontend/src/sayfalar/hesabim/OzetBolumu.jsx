@@ -9,6 +9,8 @@ import { notRengi } from '../../kredi.js';
 import { kurusuBicimle } from '../../para.js';
 import BekleyenIslemler from './BekleyenIslemler.jsx';
 import Bildirimler from './Bildirimler.jsx';
+// birleşik net varlık kartı.
+import NetVarlik from './NetVarlik.jsx';
 import { KrediOzeti, VadesizBakiye } from './Hesaplarim.jsx';
 
 const HIZLI_ISLEMLER = [
@@ -94,6 +96,8 @@ export default function OzetBolumu() {
       )}
 
       <BekleyenIslemler bekleyenler={bekleyenIslemler} simdi={ben.simdi} yenile={yenile} />
+
+      <NetVarlik />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-6">

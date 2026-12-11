@@ -15,8 +15,14 @@ const hizmet = aktarimHizmeti({
   baglanti,
   api: {
     // Otomatik para taleplerinde otomatik: true alanı gönderilir.
+    // Tampon fazlası Gelir Havuzu'ndan gönderilir (havuz: true).
     gonder: (kimlik, tutar, secenekler) =>
-      apiGonder('/api/ben/yatirim/gonder', { kimlik, tutar_kurus: tutar, ...(secenekler?.otomatik ? { otomatik: true } : {}) }),
+      apiGonder('/api/ben/yatirim/gonder', {
+        kimlik,
+        tutar_kurus: tutar,
+        ...(secenekler?.otomatik ? { otomatik: true } : {}),
+        ...(secenekler?.havuz ? { havuz: true } : {}),
+      }),
     cek: (kimlik, tutar) => apiGonder('/api/ben/yatirim/cek', { kimlik, tutar_kurus: tutar }),
     tamamla: (kimlik) => apiGonder(`/api/ben/yatirim/${kimlik}/tamamla`),
     vazgec: (kimlik) => apiGonder(`/api/ben/yatirim/${kimlik}/vazgec`),
@@ -62,6 +68,8 @@ export default function Yatirim() {
   const [otomatikIzin, setOtomatikIzin] = useState(null);
   const [otomatikBilgi, setOtomatikBilgi] = useState(null);
   const islenenTalepler = useRef(new Set());
+  // Platform açılınca bu ayın tampon fazlası bir kez aktarılır.
+  const havuzDenendi = useRef(false);
 
   const yenile = useCallback(
     () =>
@@ -141,6 +149,39 @@ export default function Yatirim() {
     const zamanlayici = setInterval(yenile, YENILEME_ARALIGI_MS);
     return () => clearInterval(zamanlayici);
   }, [anahtar, yenile, izinYenile]);
+
+  // Serbest çalışan tampon fazlasını yatırıma aktarmayı açtıysa, platform hazır olunca bu ayın
+  // aktarılabilir tutarı Gelir Havuzu'ndan gönderilir. Sayfa açık kaldıkça yeniden denenmez; sonuç bilgi satırında görünür.
+  useEffect(() => {
+    if (durum.ad !== 'ACIK' || havuzDenendi.current) return;
+    havuzDenendi.current = true;
+    (async () => {
+      let serbest;
+      try {
+        serbest = await apiAl('/api/ben/serbest');
+      } catch {
+        return;
+      }
+      const tutarKurus = serbest?.yatirim?.aktif ? serbest.yatirim.aktarilabilir_kurus : 0;
+      if (!serbest?.aktif || !tutarKurus) return;
+      const tutarMetni = kurusuBicimle(tutarKurus);
+      try {
+        const sonuc = await hizmet.gonder(tutarKurus, { havuz: true });
+        if (sonuc.tur === 'TAMAM') {
+          setOtomatikBilgi({ basarili: true, metin: `Tampon fazlası: ${tutarMetni} Gelir Havuzu'ndan yatırım hesabına gönderildi` });
+        } else if (sonuc.tur === 'BEKLIYOR') {
+          setOtomatikBilgi({ basarili: true, metin: `Tampon fazlası: ${tutarMetni} aktarımı platformun yanıtını bekliyor` });
+        } else {
+          const neden = sonuc.sonuc?.kural_sonuclari?.[0]?.mesaj ?? sonuc.mesaj ?? 'Aktarım tamamlanamadı.';
+          setOtomatikBilgi({ basarili: false, metin: `Tampon fazlası aktarılamadı: ${neden}` });
+        }
+      } catch (e) {
+        setOtomatikBilgi({ basarili: false, metin: `Tampon fazlası aktarılamadı: ${e?.message || 'Bankaya ulaşılamadı.'}` });
+      } finally {
+        yenile();
+      }
+    })();
+  }, [durum.ad, yenile]);
 
   const ad = ben && `${ben.ad} ${ben.soyad}`;
   useEffect(() => {

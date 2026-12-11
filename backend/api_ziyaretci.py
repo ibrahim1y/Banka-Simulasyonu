@@ -51,6 +51,8 @@ class AktarimIstegi(BaseModel):
     tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
     # Platformun düzenli yatırım için istediği para otomatik izinle gönderilir.
     otomatik: bool = False
+    # Tampon fazlası Gelir Havuzu'ndan gönderilir.
+    havuz: bool = False
 
 
 # Yatırım platformunda tetiklenen fiyat alarmı.
@@ -285,6 +287,12 @@ def get_kredi(db=Depends(okuma_db), m: int = Depends(musteri)):
 
 
 # Serbest çalışan programının özeti: havuz, vergi kumbarası, tampon, maaş ve aylık gelir.
+# Birleşik net varlık.
+@router.get("/ben/net-varlik")
+def get_net_varlik(db=Depends(okuma_db), m: int = Depends(musteri)):
+    return sorgular.net_varlik(db, m, sorgular.simulasyon_zamani(db))
+
+
 @router.get("/ben/serbest")
 def get_serbest(db=Depends(okuma_db), m: int = Depends(musteri)):
     return serbest.ozet(db, m, sorgular.simulasyon_zamani(db))
@@ -304,6 +312,18 @@ def post_serbest_tahsilat(istek: SerbestTahsilatIstegi, m: int = Depends(musteri
 @router.post("/ben/serbest/aktar")
 def post_serbest_aktar(istek: SerbestAktarimIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     return _sonuc(_calistir(s.serbest_aktar, m, istek.yon, istek.tutar_kurus))
+
+
+# Tampon fazlasını yatırıma aktarma ayarı.
+class SerbestYatirimAyarIstegi(BaseModel):
+    aktif: bool
+    oran_onbinde: int = Field(ge=1, le=10_000)
+
+
+@router.post("/ben/serbest/yatirim-ayar", status_code=204)
+def post_serbest_yatirim_ayar(istek: SerbestYatirimAyarIstegi, m: int = Depends(musteri),
+                              s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.serbest_yatirim_ayar, m, istek.aktif, istek.oran_onbinde)
 
 
 @router.post("/ben/serbest/ayril", status_code=204)
@@ -396,7 +416,8 @@ def get_yatirim(db=Depends(okuma_db), m: int = Depends(musteri)):
 
 @router.post("/ben/yatirim/gonder")
 def post_yatirim_gonder(istek: AktarimIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
-    return _aktarim_sonucu(_calistir(s.yatirim_gonder, m, istek.kimlik, istek.tutar_kurus, istek.otomatik))
+    return _aktarim_sonucu(_calistir(s.yatirim_gonder, m, istek.kimlik, istek.tutar_kurus, istek.otomatik,
+                                    istek.havuz))
 
 
 # Otomatik yatırım izni ve bu ay kullanılan kısmı.

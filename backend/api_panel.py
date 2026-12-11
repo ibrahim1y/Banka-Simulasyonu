@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StrictInt
 
+import aml  # kara para senaryoları ve para akış ağı.
 import koruma
 import kural_laboratuvari
 import sorgular
@@ -166,3 +167,27 @@ def post_kural_laboratuvari(istek: LabIstegi, request: Request, db=Depends(okuma
         return kural_laboratuvari.dene(db, sim.motor.ayarlar, istek.gun, istek.ayarlar)
     except kural_laboratuvari.GecersizAyar as hata:
         raise HTTPException(422, str(hata)) from hata
+
+
+# Kara para örüntüleri (gerçek veri ya da örnek senaryo) ve bir hesabın para akış ağı.
+# Analiz birkaç saniye sürebilir; kural laboratuvarıyla aynı adres sınırını kullanır.
+@router.get("/panel/aml")
+def get_aml(request: Request, db=Depends(okuma_db), gun: int = Query(7), ornek: bool = False):
+    if not ornek:
+        adres = koruma.istemci_adresi(request.headers, request.client.host if request.client else "")
+        if not lab_siniri.izin_ver(adres):
+            raise HTTPException(429, "Kısa sürede çok fazla deneme yapıldı, biraz sonra tekrar deneyin")
+    try:
+        return aml.analiz(db, sorgular.simulasyon_zamani(db), gun, ornek)
+    except ValueError as hata:
+        raise HTTPException(422, str(hata)) from hata
+
+
+@router.get("/panel/aml/ag/{hesap_id}")
+def get_aml_agi(hesap_id: int, db=Depends(okuma_db), gun: int = Query(7)):
+    try:
+        return aml.hesap_agi(db, sorgular.simulasyon_zamani(db), hesap_id, gun)
+    except ValueError as hata:
+        raise HTTPException(422, str(hata)) from hata
+    except LookupError as hata:
+        raise HTTPException(404, str(hata)) from hata

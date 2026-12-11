@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 18
+SEMA_SURUMU = 19
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -31,7 +31,9 @@ SEMA_SURUMU = 18
 # sürüm 10-15 dosyaları yükseltilebilir.
 # Sürüm 17 yalnızca serbest_doviz_faturalari tablosunu ekler; sürüm 10-16 dosyaları yükseltilebilir.
 # Sürüm 18 yalnızca islem_etiketleri ve etiket_kurallari tablolarını ekler; sürüm 10-17 dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14, 15, 16, 17)
+# Sürüm 19 yalnızca ortak_hesaplar, ortak_hesap_uyeleri ve ortak_hesap_hareketleri tablolarını ekler;
+# sürüm 10-18 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14, 15, 16, 17, 18)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -556,6 +558,30 @@ CREATE TABLE IF NOT EXISTS islem_etiketleri (
     etiket TEXT NOT NULL,
     PRIMARY KEY (musteri_id, islem_id)
 );
+-- Ortak hesaplar. Hesap sahibin adına açılmış bir birikim hesabıdır; üyeler ve her hareketi kimin
+-- yaptığı ayrıca tutulur. Kapanan hesabın üyeleri silinir, hareket geçmişi kalır.
+CREATE TABLE IF NOT EXISTS ortak_hesaplar (
+    hesap_id INTEGER PRIMARY KEY REFERENCES hesaplar(id),
+    sahip_id INTEGER NOT NULL REFERENCES musteriler(id),
+    davet_kodu TEXT NOT NULL UNIQUE,
+    olusturma INTEGER NOT NULL,
+    kapanis INTEGER
+);
+CREATE TABLE IF NOT EXISTS ortak_hesap_uyeleri (
+    hesap_id INTEGER NOT NULL REFERENCES ortak_hesaplar(hesap_id),
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    rol TEXT NOT NULL CHECK (rol IN ('SAHIP', 'UYE')),
+    aylik_limit_kurus INTEGER CHECK (aylik_limit_kurus IS NULL OR aylik_limit_kurus >= 0),
+    katilma INTEGER NOT NULL,
+    PRIMARY KEY (hesap_id, musteri_id)
+);
+CREATE TABLE IF NOT EXISTS ortak_hesap_hareketleri (
+    islem_id INTEGER PRIMARY KEY REFERENCES islemler(id),
+    hesap_id INTEGER NOT NULL REFERENCES ortak_hesaplar(hesap_id),
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    tur TEXT NOT NULL CHECK (tur IN ('KOYMA', 'CEKME', 'HAVALE'))
+);
+CREATE INDEX IF NOT EXISTS ortak_hesap_hareketleri_hesap ON ortak_hesap_hareketleri(hesap_id, musteri_id);
 CREATE TABLE IF NOT EXISTS etiket_kurallari (
     musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
     alan_hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),

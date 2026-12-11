@@ -12,6 +12,8 @@ import HarcamaAnalizi from './HarcamaAnalizi.jsx';
 import Hareketler from './Hareketler.jsx';
 import { KrediOzeti, VadesizBakiye } from './Hesaplarim.jsx';
 import TakmaAdKarti from './TakmaAdKarti.jsx';
+// Ortak hesap kartı içe aktarılır.
+import OrtakHesapKarti from './OrtakHesapKarti.jsx';
 
 export default function HesaplarBolumu() {
   // KrediOzeti bağlantısı ve son ekstre bilgisi için ekstre bağlamdan alınır.
@@ -108,6 +110,8 @@ export default function HesaplarBolumu() {
             </Kutu>
           )}
           <EtiketOzeti ozet={etiketOzeti} degisti={etiketDegisti} />
+          {/* Ortak hesap kartı gider etiketlerinin hemen altında gösterilir. */}
+          <OrtakHesapKarti yenile={yenile} />
           <TakmaAdKarti takmaAd={ben.takma_ad} yenile={yenile} />
         </div>
       </div>

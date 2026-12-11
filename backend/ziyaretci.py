@@ -179,6 +179,8 @@ class ZiyaretciServisi:
         # Gider etiketi ve etiket kuralı.
         sim.ziyaretci_olayi_tanimla("ETIKET", self._etiket)
         sim.ziyaretci_olayi_tanimla("ETIKET_KURALI_SIL", self._etiket_kurali_sil)
+        # Ortak hesap olayları.
+        sim.ziyaretci_olayi_tanimla("ORTAK_HESAP", self._ortak_hesap)
         # Serbest çalışan izin fonu ve izin planlama olayları.
         sim.ziyaretci_olayi_tanimla("SERBEST_IZIN_AYAR", self._serbest_izin_ayar)
         sim.ziyaretci_olayi_tanimla("SERBEST_IZIN_PLANLA", self._serbest_izin_planla)
@@ -478,6 +480,32 @@ class ZiyaretciServisi:
         import etiket
         with self.db:
             etiket.uygula(self.db, veri["musteri_id"], veri["islem_id"], veri.get("etiket"), bool(veri.get("kural")))
+
+    # Ortak hesap işlemleri tek olay türüyle günlüğe yazılır; "is" alanı işlemi seçer. Davet kodu olay
+    # yazılmadan önce üretilir ki yeniden oynatmada aynı kod çıksın.
+    def ortak_hesap(self, musteri_id: int, is_: str, **alanlar):
+        veri = {"musteri_id": musteri_id, "is": is_, **alanlar}
+        if is_ == "AC":
+            veri["davet_kodu"] = f"ORT-{secrets.token_hex(3).upper()}"
+        return self.sim.ziyaretci_olayi("ORTAK_HESAP", veri)
+
+    def _ortak_hesap(self, zaman: int, veri: dict):
+        import ortak_hesap as o
+        m, h, motor = veri["musteri_id"], veri.get("hesap_id"), self.sim.motor
+        islemler = {
+            "AC": lambda: o.ac(self.db, zaman, m, veri.get("ad"), veri.get("davet_kodu")),
+            "KATIL": lambda: o.katil(self.db, zaman, m, veri.get("davet_kodu")),
+            "KOY": lambda: o.para_koy(motor, self.db, zaman, m, h, veri["tutar_kurus"]),
+            "CEK": lambda: o.cek(motor, self.db, zaman, m, h, veri["tutar_kurus"]),
+            "HAVALE": lambda: o.havale(motor, self.db, zaman, m, h, veri.get("alici_hesap_no"), veri["tutar_kurus"], veri.get("aciklama")),
+            "LIMIT": lambda: o.limit_ver(self.db, m, h, veri["uye_id"], veri.get("aylik_limit_kurus")),
+            "CIKAR": lambda: o.uye_cikar(self.db, m, h, veri["uye_id"]),
+            "AYRIL": lambda: o.ayril(self.db, m, h),
+            "KAPAT": lambda: o.kapat(motor, self.db, zaman, m, h),
+        }
+        if veri.get("is") not in islemler:
+            raise GecersizIstek("Geçersiz ortak hesap işlemi")
+        return islemler[veri["is"]]()
 
     # Bir alıcının etiket kuralını kaldırır; daha önce elle verilen etiketler kalır.
     def etiket_kurali_sil(self, musteri_id: int, alan_hesap_id: int) -> None:

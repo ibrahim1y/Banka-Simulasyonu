@@ -82,7 +82,9 @@ class SemaTestleri(unittest.TestCase):
              "gece_kilitleri", "serbest_izin_fonlari", "serbest_izinler",
              "serbest_doviz_faturalari",
              # Gider etiketleri ve alıcı kuralları.
-             "islem_etiketleri", "etiket_kurallari"},
+             "islem_etiketleri", "etiket_kurallari",
+             # Ortak hesap tabloları.
+             "ortak_hesaplar", "ortak_hesap_uyeleri", "ortak_hesap_hareketleri"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):

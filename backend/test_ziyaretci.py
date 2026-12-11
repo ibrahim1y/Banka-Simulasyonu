@@ -1483,6 +1483,75 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.assertEqual(etiket.ozet(yeniden.db, m, int(self.saat.zaman)), once)
         self.assertEqual({e["etiket"] for e in once["etiketler"]}, {"Ev alışverişi", "Misafir"})
 
+    # Ortak hesap: açma, davetle katılma, para koyma, limit, çekme, havale, çıkarma, kapatma ve yeniden oynatma.
+    def test_ortak_hesap(self):
+        import ortak_hesap
+        self._gonder("/api/ben/ortak-hesaplar", {"ad": "   "}, 422)
+        hesap_id = self._gonder("/api/ben/ortak-hesaplar", {"ad": "Ev  giderleri"})["hesap_id"]
+        oz = self._al("/api/ben/ortak-hesaplar")["hesaplar"][0]
+        self.assertEqual((oz["ad"], oz["rol"], oz["bakiye_kurus"]), ("Ev giderleri", "SAHIP", 0))
+        kod = oz["davet_kodu"]
+        self.assertRegex(kod, r"^ORT-[0-9A-F]{6}$")
+
+        # İkinci ziyaretçi kodla katılır; yanlış kod ve ikinci katılım reddedilir; üye kodu göremez.
+        b2, ben2, vadesiz2 = self._yeni_ziyaretci()
+        def gonder2(adres, govde=None, kod_=200):
+            self.saat.zaman += 60
+            y = self.istemci.post(adres, json=govde, headers=b2)
+            self.assertEqual(y.status_code, kod_, y.text)
+            return y.json() if y.content else None
+        gonder2("/api/ben/ortak-hesaplar/katil", {"davet_kodu": "ORT-000000"}, 422)
+        self.assertEqual(gonder2("/api/ben/ortak-hesaplar/katil", {"davet_kodu": f" {kod.lower()} "})["hesap_id"], hesap_id)
+        gonder2("/api/ben/ortak-hesaplar/katil", {"davet_kodu": kod}, 422)
+        uye_oz = self.istemci.get("/api/ben/ortak-hesaplar", headers=b2).json()["hesaplar"][0]
+        self.assertIsNone(uye_oz["davet_kodu"])
+        self.assertEqual(uye_oz["rol"], "UYE")
+
+        # İki üye para koyar; sahip üyeye 500 TL aylık limit koyar.
+        self._gonder(f"/api/ben/ortak-hesaplar/{hesap_id}/para-koy", {"tutar_kurus": 2_000 * TL})
+        gonder2(f"/api/ben/ortak-hesaplar/{hesap_id}/para-koy", {"tutar_kurus": 1_000 * TL})
+        self.assertEqual(self._bakiye(hesap_id), 3_000 * TL)
+        gonder2(f"/api/ben/ortak-hesaplar/{hesap_id}/limit", {"musteri_id": ben2["id"], "aylik_limit_kurus": 1}, 422)
+        self._gonder(f"/api/ben/ortak-hesaplar/{hesap_id}/limit", {"musteri_id": ben2["id"], "aylik_limit_kurus": 500 * TL}, 204)
+
+        # Üye limit içinde çeker ve havale yapar; limiti aşan istek reddedilir.
+        once2 = self._bakiye(vadesiz2["id"])
+        self.assertEqual(gonder2(f"/api/ben/ortak-hesaplar/{hesap_id}/cek", {"tutar_kurus": 300 * TL})["karar"], "ONAY")
+        self.assertEqual(self._bakiye(vadesiz2["id"]), once2 + 300 * TL)
+        gonder2(f"/api/ben/ortak-hesaplar/{hesap_id}/havale",
+                {"alici_hesap_no": self.alici["numara"], "tutar_kurus": 300 * TL, "aciklama": "Ortak alışveriş"}, 422)
+        gonder2(f"/api/ben/ortak-hesaplar/{hesap_id}/havale",
+                {"alici_hesap_no": self.alici["numara"], "tutar_kurus": 150 * TL, "aciklama": "Ortak alışveriş"})
+        self.assertEqual(self._bakiye(hesap_id), 2_550 * TL)
+
+        # Özet kimin ne koyup harcadığını gösterir.
+        oz = self._al("/api/ben/ortak-hesaplar")["hesaplar"][0]
+        uyeler = {u["musteri_id"]: u for u in oz["uyeler"]}
+        self.assertEqual((uyeler[ben2["id"]]["bu_ay_koydu_kurus"], uyeler[ben2["id"]]["bu_ay_harcadi_kurus"]), (1_000 * TL, 450 * TL))
+        self.assertEqual(uyeler[self.ben["id"]]["bu_ay_koydu_kurus"], 2_000 * TL)
+        self.assertEqual([h["tur"] for h in oz["hareketler"]], ["HAVALE", "CEKME", "KOYMA", "KOYMA"])
+        self.assertIsNotNone(oz["hareketler"][0]["karsi_taraf"])
+
+        # Üye olmayan erişemez; sahip ayrılamaz, üye ayrılır, sahip kapatınca kalan bakiye sahibe geçer.
+        b3, _, _ = self._yeni_ziyaretci()
+        y = self.istemci.post(f"/api/ben/ortak-hesaplar/{hesap_id}/cek", json={"tutar_kurus": 100}, headers=b3)
+        self.assertEqual(y.status_code, 422)
+        self._gonder(f"/api/ben/ortak-hesaplar/{hesap_id}/ayril", None, 422)
+        gonder2(f"/api/ben/ortak-hesaplar/{hesap_id}/ayril", None, 204)
+        once = self._bakiye(self.vadesiz["id"])
+        self._gonder(f"/api/ben/ortak-hesaplar/{hesap_id}/kapat", None, 204)
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once + 2_550 * TL)
+        self.assertEqual(self._bakiye(hesap_id), 0)
+        self.assertEqual(self._al("/api/ben/ortak-hesaplar")["hesaplar"], [])
+        gonder2("/api/ben/ortak-hesaplar/katil", {"davet_kodu": kod}, 422)
+
+        # Günlükten yeniden kurulumda bakiyeler ve geçmiş aynı kalır.
+        hareket_sayisi = self.sim.db.execute("SELECT COUNT(*) FROM ortak_hesap_hareketleri").fetchone()[0]
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual(yeniden.db.execute("SELECT COUNT(*) FROM ortak_hesap_hareketleri").fetchone()[0], hareket_sayisi)
+        self.assertEqual(yeniden.db.execute("SELECT davet_kodu, kapanis IS NOT NULL FROM ortak_hesaplar").fetchall()[0][:], (kod, 1))
+        self.assertEqual(ortak_hesap.ozet(yeniden.db, ben2["id"], int(self.saat.zaman))["hesaplar"], [])
+
     # Dövizli fatura kesimi, avans kur payı, alış kuruyla tahsilat ve yeniden oynatma.
     def test_serbest_doviz_fatura(self):
         import doviz

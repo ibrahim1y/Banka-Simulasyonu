@@ -266,6 +266,86 @@ def get_hareketler(db=Depends(okuma_db), m: int = Depends(musteri), hesap_id: in
     return etiket.islemlere_ekle(db, m, sorgular.islemler(db, musteri_id=m, hesap_id=hesap_id, once=once, adet=adet, kart_id=kart_id))
 
 
+# Ortak hesap: açma, davet koduyla katılma, para koyma, çekme, havale, üye limiti ve üyelik.
+class OrtakAcIstegi(BaseModel):
+    ad: str = Field(min_length=1, max_length=60)
+
+
+class OrtakKatilIstegi(BaseModel):
+    davet_kodu: str = Field(min_length=1, max_length=20)
+
+
+class OrtakTutarIstegi(BaseModel):
+    tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+
+
+class OrtakHavaleIstegi(BaseModel):
+    alici_hesap_no: str = Field(min_length=1, max_length=40)
+    tutar_kurus: int = Field(gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    aciklama: str = Field(max_length=40)
+
+
+class OrtakLimitIstegi(BaseModel):
+    musteri_id: int
+    aylik_limit_kurus: int | None = Field(default=None, ge=0, le=100_000_000)
+
+
+class OrtakUyeIstegi(BaseModel):
+    musteri_id: int
+
+
+@router.get("/ben/ortak-hesaplar")
+def get_ortak_hesaplar(m: int = Depends(musteri), db=Depends(okuma_db)):
+    import ortak_hesap
+    return ortak_hesap.ozet(db, m, sorgular.simulasyon_zamani(db))
+
+
+@router.post("/ben/ortak-hesaplar")
+def post_ortak_hesap(istek: OrtakAcIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return {"hesap_id": _calistir(lambda: s.ortak_hesap(m, "AC", ad=istek.ad))}
+
+
+@router.post("/ben/ortak-hesaplar/katil")
+def post_ortak_katil(istek: OrtakKatilIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return {"hesap_id": _calistir(lambda: s.ortak_hesap(m, "KATIL", davet_kodu=istek.davet_kodu))}
+
+
+@router.post("/ben/ortak-hesaplar/{hesap_id}/para-koy")
+def post_ortak_koy(hesap_id: int, istek: OrtakTutarIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _sonuc(_calistir(lambda: s.ortak_hesap(m, "KOY", hesap_id=hesap_id, tutar_kurus=istek.tutar_kurus)))
+
+
+@router.post("/ben/ortak-hesaplar/{hesap_id}/cek")
+def post_ortak_cek(hesap_id: int, istek: OrtakTutarIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _sonuc(_calistir(lambda: s.ortak_hesap(m, "CEK", hesap_id=hesap_id, tutar_kurus=istek.tutar_kurus)))
+
+
+@router.post("/ben/ortak-hesaplar/{hesap_id}/havale")
+def post_ortak_havale(hesap_id: int, istek: OrtakHavaleIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _sonuc(_calistir(lambda: s.ortak_hesap(m, "HAVALE", hesap_id=hesap_id, alici_hesap_no=istek.alici_hesap_no,
+                            tutar_kurus=istek.tutar_kurus, aciklama=istek.aciklama)))
+
+
+@router.post("/ben/ortak-hesaplar/{hesap_id}/limit", status_code=204)
+def post_ortak_limit(hesap_id: int, istek: OrtakLimitIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(lambda: s.ortak_hesap(m, "LIMIT", hesap_id=hesap_id, uye_id=istek.musteri_id, aylik_limit_kurus=istek.aylik_limit_kurus))
+
+
+@router.post("/ben/ortak-hesaplar/{hesap_id}/uye-cikar", status_code=204)
+def post_ortak_cikar(hesap_id: int, istek: OrtakUyeIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(lambda: s.ortak_hesap(m, "CIKAR", hesap_id=hesap_id, uye_id=istek.musteri_id))
+
+
+@router.post("/ben/ortak-hesaplar/{hesap_id}/ayril", status_code=204)
+def post_ortak_ayril(hesap_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(lambda: s.ortak_hesap(m, "AYRIL", hesap_id=hesap_id))
+
+
+@router.post("/ben/ortak-hesaplar/{hesap_id}/kapat", status_code=204)
+def post_ortak_kapat(hesap_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(lambda: s.ortak_hesap(m, "KAPAT", hesap_id=hesap_id))
+
+
 # Gider etiketleri: etiket başına bu ay ve geçen ayın gideri, kurallar.
 class EtiketIstegi(BaseModel):
     etiket: str | None = Field(default=None, max_length=60)

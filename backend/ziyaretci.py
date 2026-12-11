@@ -175,6 +175,11 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("SERBEST_AVANS", self._serbest_avans)
         sim.ziyaretci_olayi_tanimla("SERBEST_YATIRIM_AYAR", self._serbest_yatirim_ayar)
         sim.ziyaretci_olayi_tanimla("KMH_LIMIT", self._kmh_limit)
+        sim.ziyaretci_olayi_tanimla("GECE_KILIDI", self._gece_kilidi)
+        # Serbest çalışan izin fonu ve izin planlama olayları.
+        sim.ziyaretci_olayi_tanimla("SERBEST_IZIN_AYAR", self._serbest_izin_ayar)
+        sim.ziyaretci_olayi_tanimla("SERBEST_IZIN_PLANLA", self._serbest_izin_planla)
+        sim.ziyaretci_olayi_tanimla("SERBEST_IZIN_IPTAL", self._serbest_izin_iptal)
         sim.ziyaretci_olayi_tanimla("VADELI_BOZ", self._vadeli_boz)
         # Sanal kart açma ve silme.
         sim.ziyaretci_olayi_tanimla("SANAL_KART_AC", self._sanal_kart_ac)
@@ -426,6 +431,22 @@ class ZiyaretciServisi:
 
     # Tampon fazlasını yatırıma aktarma ayarı.
     # KMH'yi açma, limitini değiştirme ya da 0 ile kapatma.
+    # Gece kilidi ayarı.
+    def gece_kilidi(self, musteri_id: int, aktif: bool, baslangic_saat: int, bitis_saat: int, esik_kurus: int) -> None:
+        self.sim.ziyaretci_olayi("GECE_KILIDI", {"musteri_id": musteri_id, "aktif": aktif, "baslangic_saat": baslangic_saat,
+                                                 "bitis_saat": bitis_saat, "esik_kurus": esik_kurus})
+
+    def _gece_kilidi(self, zaman: int, veri: dict) -> None:
+        import gece_kilidi
+        gece_kilidi.denetle(veri)
+        with self.db:
+            self.db.execute("INSERT INTO gece_kilitleri (musteri_id, aktif, baslangic_saat, bitis_saat, esik_kurus, guncelleme)"
+                            " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(musteri_id) DO UPDATE SET aktif = excluded.aktif,"
+                            " baslangic_saat = excluded.baslangic_saat, bitis_saat = excluded.bitis_saat,"
+                            " esik_kurus = excluded.esik_kurus, guncelleme = excluded.guncelleme",
+                            (veri["musteri_id"], int(veri["aktif"]), veri["baslangic_saat"], veri["bitis_saat"],
+                             veri["esik_kurus"], zaman))
+
     def kmh_limit(self, musteri_id: int, limit_kurus: int) -> None:
         self.sim.ziyaretci_olayi("KMH_LIMIT", {"musteri_id": musteri_id, "limit_kurus": limit_kurus})
 
@@ -444,6 +465,30 @@ class ZiyaretciServisi:
                             " ON CONFLICT(musteri_id) DO UPDATE SET aktif = excluded.aktif, oran_onbinde = excluded.oran_onbinde,"
                             " guncelleme = excluded.guncelleme",
                             (veri["musteri_id"], int(veri["aktif"]), veri["oran_onbinde"], zaman))
+
+    # İzin fonu ayarı, izin planlama ve iptal işlemleri.
+    def serbest_izin_ayar(self, musteri_id: int, aktif: bool, hedef_hafta: int) -> None:
+        self.sim.ziyaretci_olayi("SERBEST_IZIN_AYAR", {
+            "musteri_id": musteri_id, "aktif": aktif, "hedef_hafta": hedef_hafta})
+
+    def _serbest_izin_ayar(self, zaman: int, veri: dict) -> None:
+        import izin_fonu
+        izin_fonu.ayar_ver(self.db, zaman, veri["musteri_id"], veri)
+
+    def serbest_izin_planla(self, musteri_id: int, baslangic_gun: str, hafta: int) -> dict:
+        return self.sim.ziyaretci_olayi("SERBEST_IZIN_PLANLA", {
+            "musteri_id": musteri_id, "baslangic_gun": baslangic_gun, "hafta": hafta})
+
+    def _serbest_izin_planla(self, zaman: int, veri: dict) -> dict:
+        import izin_fonu
+        return izin_fonu.izin_planla(self.db, zaman, veri["musteri_id"], veri)
+
+    def serbest_izin_iptal(self, musteri_id: int, izin_id: int) -> None:
+        self.sim.ziyaretci_olayi("SERBEST_IZIN_IPTAL", {"musteri_id": musteri_id, "izin_id": izin_id})
+
+    def _serbest_izin_iptal(self, zaman: int, veri: dict) -> None:
+        import izin_fonu
+        izin_fonu.izin_iptal(self.db, zaman, veri["musteri_id"], veri["izin_id"])
 
     def _serbest_avans(self, zaman: int, veri: dict) -> dict:
         self._serbest_katilim(veri["musteri_id"])
@@ -523,6 +568,9 @@ class ZiyaretciServisi:
             if bakiye > 0:
                 self.sim.motor.isle(IslemIstegi(zaman, "KUMBARA", "ZIYARETCI", hesap_id, vadesiz, bakiye, aciklama,
                                                 musteri_id=m))
+        # Programdan ayrılırken izin fonu bakiyesi vadesize döner ve planlı izinler iptal edilir.
+        import izin_fonu
+        izin_fonu.kapanis(self.sim.motor, self.db, zaman, m, vadesiz)
         with self.db:
             self.db.execute("UPDATE serbest_calisanlar SET aktif = 0, guncelleme = ? WHERE musteri_id = ?", (zaman, m))
             self.db.execute("INSERT INTO bildirimler (musteri_id, zaman, mesaj) VALUES (?, ?, ?)",

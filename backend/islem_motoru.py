@@ -187,6 +187,13 @@ class IslemMotoru:
                 and gonderen["bakiye_kurus"] - istek.tutar_kurus < 0):
             sonuclar.append(KuralSonucu("KMH_YATIRIM", "RET", "Ek hesaptaki (KMH) para yatırıma aktarılamaz"))
 
+        # Gece kilidi aralığında eşiği aşan havale ve internet alışverişi reddedilir.
+        if istek.tur == "HAVALE" or (istek.tur == "KART_HARCAMA" and self._kategori(istek.is_yeri_id) == "E_TICARET"):
+            import gece_kilidi
+            mesaj = gece_kilidi.engeller_mi(self.db, gonderen["musteri_id"], istek.zaman, istek.tutar_kurus)
+            if mesaj:
+                sonuclar.append(KuralSonucu(gece_kilidi.KURAL, "RET", mesaj))
+
         if kart is not None:
             if kart["durum"] == "BLOKE":
                 sonuclar.append(KuralSonucu("KART_BLOKE", "RET", "Kart kullanıma kapalı"))

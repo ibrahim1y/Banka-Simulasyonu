@@ -77,7 +77,9 @@ class SemaTestleri(unittest.TestCase):
              # tampon fazlasını yatırıma aktarma.
              "serbest_yatirim_ayarlari", "havuz_aktarimlari",
              # kredili mevduat hesabı.
-             "kmh_hesaplari", "kmh_faizleri"},
+             "kmh_hesaplari", "kmh_faizleri",
+             # gece kilidi ve izin fonu.
+             "gece_kilitleri", "serbest_izin_fonlari", "serbest_izinler"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):

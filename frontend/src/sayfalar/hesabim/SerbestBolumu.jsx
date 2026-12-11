@@ -34,6 +34,7 @@ import BolumBasligi from './BolumBasligi.jsx';
 // gelir bağımlılığı kartı ve tampon fazlasını yatırıma aktarma ayarı.
 import SerbestBagimlilik from './SerbestBagimlilik.jsx';
 import SerbestYatirimAyari from './SerbestYatirimAyari.jsx';
+import SerbestIzinFonu from './SerbestIzinFonu.jsx';
 
 const MAAS_GUNLERI = Array.from({ length: 28 }, (_, i) => i + 1);
 
@@ -1323,7 +1324,8 @@ export default function SerbestBolumu() {
           <div className="min-w-0 space-y-6">
             {hata && <HataKutusu mesaj={hata} tekrarDene={veriyiGetir} />}
 
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-4">
+            {/* tanıtım turu bu özet satırını işaretler. */}
+            <div data-tanitim="serbest-ozet" className="grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-4">
               <Kutu className="flex flex-col justify-between">
                 <p className="text-sm text-slate-600 dark:text-slate-300">Gelir Havuzu</p>
                 <p className="mt-2 font-baslik text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
@@ -1355,10 +1357,17 @@ export default function SerbestBolumu() {
 
             <OneriKarti veri={veri} onGuncellendi={hepsiniYenile} />
             <TamponKarti veri={veri} />
-            {veri.bagimlilik && <SerbestBagimlilik bagimlilik={veri.bagimlilik} tamponHaftaOnda={veri.tampon_hafta_onda} />}
+            {/* tanıtım turunun hedefleri data-tanitim ile işaretlenir. */}
+            {veri.bagimlilik && (
+              <div data-tanitim="serbest-bagimlilik">
+                <SerbestBagimlilik bagimlilik={veri.bagimlilik} tamponHaftaOnda={veri.tampon_hafta_onda} />
+              </div>
+            )}
             <KrediEtkisiKarti kredi={kredi} />
             <AylikGrafikKarti aylar={veri.aylar} />
-            <FaturaKarti veri={veri} onIslem={hepsiniYenile} />
+            <div data-tanitim="serbest-fatura">
+              <FaturaKarti veri={veri} onIslem={hepsiniYenile} />
+            </div>
             <HareketListeleri tahsilatlar={veri.son_tahsilatlar} maaslar={veri.son_maaslar} />
           </div>
 
@@ -1367,12 +1376,16 @@ export default function SerbestBolumu() {
             <OdemeAlKarti veri={veri} onIslem={hepsiniYenile} />
             <AktarimKarti veri={veri} vadesiz={vadesiz} onIslem={hepsiniYenile} />
             {veri.yatirim && (
-              <SerbestYatirimAyari
-                key={`${veri.yatirim.aktif}-${veri.yatirim.oran_onbinde}`}
-                yatirim={veri.yatirim}
-                yenile={hepsiniYenile}
-              />
+              <div data-tanitim="serbest-yatirim">
+                <SerbestYatirimAyari
+                  key={`${veri.yatirim.aktif}-${veri.yatirim.oran_onbinde}`}
+                  yatirim={veri.yatirim}
+                  yenile={hepsiniYenile}
+                />
+              </div>
             )}
+            {/* izin fonu kartı. */}
+            {veri.izin && <SerbestIzinFonu izin={veri.izin} yenile={hepsiniYenile} />}
             <AyarlarKarti veri={veri} onGuncellendi={hepsiniYenile} onAyrildi={hepsiniYenile} />
           </div>
         </div>

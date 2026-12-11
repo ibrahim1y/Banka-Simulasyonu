@@ -94,6 +94,8 @@ export const KURALLAR = {
   TEKRARLI_HAVALE: 'Tekrarlı havale',
   // ek hesaptaki paranın yatırıma gönderilmesi engellenir.
   KMH_YATIRIM: 'Ek hesaptan yatırım',
+  // gece kilidi.
+  GECE_KILIDI: 'Gece kilidi',
 };
 
 // Onay bekleyen şüpheli havale kararı etiketlere eklendi.

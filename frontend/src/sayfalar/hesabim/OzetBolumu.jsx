@@ -97,7 +97,10 @@ export default function OzetBolumu() {
 
       <BekleyenIslemler bekleyenler={bekleyenIslemler} simdi={ben.simdi} yenile={yenile} />
 
-      <NetVarlik />
+      {/* tanıtım turunun hedefi. */}
+      <div data-tanitim="net-varlik">
+        <NetVarlik />
+      </div>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-6">

@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 15
+SEMA_SURUMU = 16
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -27,7 +27,9 @@ SEMA_SURUMU = 15
 # Sürüm 14 yalnızca serbest_yatirim_ayarlari ve havuz_aktarimlari tablolarını ekler; sürüm 10-13
 # dosyaları yükseltilebilir.
 # Sürüm 15 yalnızca kmh_hesaplari ve kmh_faizleri tablolarını ekler; sürüm 10-14 dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14)
+# Sürüm 16 yalnızca gece_kilitleri, serbest_izin_fonlari ve serbest_izinler tablolarını ekler;
+# sürüm 10-15 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14, 15)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -561,6 +563,33 @@ CREATE TABLE IF NOT EXISTS kmh_hesaplari (
     acilis INTEGER NOT NULL,
     guncelleme INTEGER NOT NULL
 );
+-- Gece kilidi ayarı. Saatler İstanbul saatiyle; aralık gece yarısını aşabilir.
+CREATE TABLE IF NOT EXISTS gece_kilitleri (
+    musteri_id INTEGER PRIMARY KEY REFERENCES musteriler(id),
+    aktif INTEGER NOT NULL CHECK (aktif IN (0, 1)),
+    baslangic_saat INTEGER NOT NULL CHECK (baslangic_saat BETWEEN 0 AND 23),
+    bitis_saat INTEGER NOT NULL CHECK (bitis_saat BETWEEN 0 AND 23),
+    esik_kurus INTEGER NOT NULL CHECK (esik_kurus >= 0),
+    guncelleme INTEGER NOT NULL
+);
+-- Serbest çalışanın izin fonu ve planladığı izinler. Fon ayrı bir birikim hesabıdır.
+CREATE TABLE IF NOT EXISTS serbest_izin_fonlari (
+    musteri_id INTEGER PRIMARY KEY REFERENCES musteriler(id),
+    hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),
+    aktif INTEGER NOT NULL CHECK (aktif IN (0, 1)),
+    hedef_hafta INTEGER NOT NULL CHECK (hedef_hafta BETWEEN 1 AND 6),
+    guncelleme INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS serbest_izinler (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    baslangic INTEGER NOT NULL,
+    hafta INTEGER NOT NULL CHECK (hafta BETWEEN 1 AND 6),
+    durum TEXT NOT NULL CHECK (durum IN ('PLANLI', 'KULLANILDI', 'IPTAL')),
+    odenen_kurus INTEGER NOT NULL DEFAULT 0,
+    olusturma INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS serbest_izinler_musteri ON serbest_izinler(musteri_id, baslangic);
 CREATE TABLE IF NOT EXISTS kmh_faizleri (
     musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
     donem TEXT NOT NULL,

@@ -882,6 +882,11 @@ class Uygulayici:
         if olay.tur == "SERBEST_FATURA_ODEME":
             import serbest
             return serbest.fatura_ode(self.motor, self.db, olay.zaman, olay.veri[0])
+        # Planlı iznin başlangıç sabahında izin fonundan havuza aktarım.
+        if olay.tur == "SERBEST_IZIN":
+            import izin_fonu
+            izin_fonu.izin_baslat(self.motor, self.db, olay.zaman, olay.veri[0])
+            return None
         # Geçen ayın KMH kullanımına faiz.
         if olay.tur == "KMH_FAIZ":
             import kmh

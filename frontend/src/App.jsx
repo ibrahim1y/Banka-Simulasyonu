@@ -27,6 +27,7 @@ import GuvenlikBolumu from './sayfalar/hesabim/GuvenlikBolumu.jsx';
 import SayfaBulunamadi from './sayfalar/SayfaBulunamadi.jsx';
 import { Yukleniyor } from './bilesenler/ortak.jsx';
 import { temaDegistir, useTema } from './tema.js';
+import TanitimTuru from './bilesenler/TanitimTuru.jsx';
 
 // Panel grafik kütüphanesini kullandığı için ayrı parça olarak, açıldığında yüklenir.
 const BankaPaneli = lazy(() => import('./sayfalar/BankaPaneli.jsx'));
@@ -116,6 +117,8 @@ function Yerlesim() {
           <Outlet />
         </Suspense>
       </main>
+      {/* tanıtım turu kaplaması; tur yoksa hiçbir şey çizmez. */}
+      <TanitimTuru />
       <AltBilgi />
     </div>
   );

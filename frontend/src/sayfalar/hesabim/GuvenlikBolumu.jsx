@@ -4,6 +4,7 @@ import { apiAl, apiGonder } from '../../api.js';
 import { zamanBicimle } from '../../bicim.js';
 import { HataKutusu, ikincilDugme, Kutu, Yukleniyor } from '../../bilesenler/ortak.jsx';
 import BekleyenIslemler from './BekleyenIslemler.jsx';
+import GeceKilidiKarti from './GeceKilidiKarti.jsx';
 import BolumBasligi from './BolumBasligi.jsx';
 import SonGirisler from './SonGirisler.jsx';
 
@@ -83,6 +84,9 @@ export default function GuvenlikBolumu() {
       />
 
       <BekleyenIslemler bekleyenler={bekleyenIslemler} simdi={ben.simdi} yenile={yenile} />
+
+      {/* gece kilidi ayarı. */}
+      <GeceKilidiKarti />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <SonGirisler oturumSayaci={oturumSayaci} />

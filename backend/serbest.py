@@ -147,6 +147,10 @@ def maas_ode(motor: IslemMotoru, db: sqlite3.Connection, zaman: int, musteri_id:
     with db:
         db.execute("INSERT INTO serbest_maaslar (musteri_id, zaman, istenen_kurus, odenen_kurus, durum) VALUES (?, ?, ?, ?, ?)",
                    (musteri_id, zaman, maas, odenecek, durum))
+    # Tam maaş ödendiyse izin fonuna aylık pay ayrılır.
+    if durum == "TAM":
+        import izin_fonu
+        izin_fonu.maas_sonrasi_pay(motor, db, zaman, musteri_id)
     if durum == "TAM":
         mesaj = f"Aylık maaşınız {kurus_bicimle(odenecek)} hesabınıza yattı."
     elif durum == "DUSURULDU":
@@ -248,6 +252,8 @@ def ozet(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
     sonraki = yerel.replace(day=s["maas_gunu"], hour=MAAS_SAATI, minute=0, second=0, microsecond=0)
     if sonraki.timestamp() <= simdi:
         sonraki = (sonraki.replace(day=1) + timedelta(days=32)).replace(day=s["maas_gunu"])
+    # İzin fonu özeti için yerel içe aktarım.
+    import izin_fonu
     return {
         "katildi": True, "aktif": bool(s["aktif"]), **sabitler,
         "ayar": {"tur": s["tur"], "vergi_orani_onbinde": s["vergi_orani_onbinde"], "maas_kurus": s["maas_kurus"],
@@ -265,6 +271,8 @@ def ozet(db: sqlite3.Connection, musteri_id: int, simdi: int) -> dict:
         # gelir bağımlılığı ve tampon fazlasının yatırıma aktarımı.
         "bagimlilik": bagimlilik(db, musteri_id, simdi),
         "yatirim": yatirima_aktarilabilir(db, musteri_id, simdi),
+        # İzin fonu ve planlı izinler özeti.
+        "izin": izin_fonu.ozet(db, musteri_id, simdi),
     }
 
 
@@ -576,8 +584,11 @@ def gunu_planla(db: sqlite3.Connection, tohum, gun_baslangici: int, rng_ureteci,
         # Ayın ilk günü maaş önerisi gözden geçirilir.
         if yerel.day == 1:
             ekle_sahip(SERBEST_ONERI_SIRA_ARALIGI + m, 9 * SAAT, "SERBEST_MAAS_ONERI", m)
+        # Müşteri izindeyken simülasyon iş geliri üretmez.
+        import izin_fonu
         beklenen = s["beklenen_gelir_kurus"]
-        if beklenen > 0 and yerel.weekday() < 5 and rng.random() < GELIR_OLASILIGI:
+        if (beklenen > 0 and yerel.weekday() < 5 and rng.random() < GELIR_OLASILIGI
+                and not izin_fonu.izinde_mi(db, m, gun_baslangici)):
             ortalama = beklenen / (GELIR_OLASILIGI * 21.7)
             tutar = ortalama * math.exp(rng.gauss(0, GELIR_DAGILIMI) - GELIR_DAGILIMI ** 2 / 2)
             tutar = min(max(tutar, beklenen * 0.05), beklenen * 2.5, TAHSILAT_ARALIGI_KURUS[1])
@@ -595,4 +606,7 @@ def gunu_planla(db: sqlite3.Connection, tohum, gun_baslangici: int, rng_ureteci,
         odeme = max(f["vade"] + gecikme * GUN, gun_baslangici)
         if odeme < gun_baslangici + GUN:
             ekle_sahip(FATURA_SIRA_ARALIGI + f["id"], odeme - gun_baslangici, "SERBEST_FATURA_ODEME", f["musteri_id"], f["id"])
+    # Bugün başlayan planlı izinlerin fon aktarımını planlar.
+    import izin_fonu
+    izin_fonu.gunu_planla(db, gun_baslangici, ekle_sahip)
 

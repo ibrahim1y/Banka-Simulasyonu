@@ -1299,6 +1299,145 @@ class ZiyaretciTestleri(unittest.TestCase):
 
     # KMH ancak yeterli not ve gelirle açılır; vadesiz limite kadar eksiye iner, eksi bakiyeden yatırıma
     # para gönderilmez, ay başında geçen ayın gün sonu borçlarına faiz ve vergi işlenir; limit doluysa faiz bekler.
+    def test_serbest_izin_fonu(self):
+        from para import istanbul_saati
+
+        # Programa katılmadan önce izin fonu ayarı yapılamaz.
+        self._gonder("/api/ben/serbest/izin-ayar", {"aktif": True, "hedef_hafta": 2}, 422)
+
+        maas_gunu, kalan = self._serbest_maas_gunu()
+        self._gonder("/api/ben/serbest/ayar", {
+            "tur": "SERBEST_MESLEK", "vergi_orani_onbinde": 2_000, "maas_kurus": 30_000 * TL,
+            "maas_gunu": maas_gunu, "beklenen_gelir_kurus": 0,
+        }, 204)
+        self._gonder("/api/ben/serbest/tahsilat", {"kaynak_adi": "Ajans proje ödemesi", "tutar_kurus": 200_000 * TL})
+
+        # Hedef hafta sınırı (1..6) denetlenir; geçerli ayarla izin fonu açılır.
+        self._gonder("/api/ben/serbest/izin-ayar", {"aktif": True, "hedef_hafta": 7}, 422)
+        self._gonder("/api/ben/serbest/izin-ayar", {"aktif": True, "hedef_hafta": 2}, 204)
+
+        oz = self._al("/api/ben/serbest")
+        havuz = oz["havuz"]["hesap_id"]
+        fon_hesap = oz["izin"]["hesap_id"]
+        haftalik_maas = 30_000 * TL * 12 // 52
+        beklenen_pay = 2 * haftalik_maas // 12
+        self.assertTrue(oz["izin"]["acik"] and oz["izin"]["aktif"])
+        self.assertEqual(oz["izin"]["hedef_kurus"], 2 * haftalik_maas)
+
+        # Maaş gününe ilerleyince tam maaş ödenir ve fona aylık pay aktarılır.
+        self._serbest_gun_ilerle(kalan + 1)
+        self.assertEqual(self._bakiye(fon_hesap), beklenen_pay)
+
+        # Geçmiş tarih ve hedeften uzun izin reddedilir; geçerli izin planlanır, çakışan reddedilir.
+        gecmis_gun = istanbul_saati(int(self.saat.zaman) - GUN).strftime("%Y-%m-%d")
+        izin_gun = istanbul_saati(int(self.saat.zaman) + 10 * GUN).strftime("%Y-%m-%d")
+        cakisan_gun = istanbul_saati(int(self.saat.zaman) + 12 * GUN).strftime("%Y-%m-%d")
+        ikinci_gun = istanbul_saati(int(self.saat.zaman) + 30 * GUN).strftime("%Y-%m-%d")
+        self._gonder("/api/ben/serbest/izinler", {"baslangic_gun": gecmis_gun, "hafta": 1}, 422)
+        self._gonder("/api/ben/serbest/izinler", {"baslangic_gun": izin_gun, "hafta": 3}, 422)
+        izin_id = self._gonder("/api/ben/serbest/izinler", {"baslangic_gun": izin_gun, "hafta": 1}, 201)["izin_id"]
+        self._gonder("/api/ben/serbest/izinler", {"baslangic_gun": cakisan_gun, "hafta": 1}, 422)
+
+        # İkinci izin planlanıp iptal edilir; ikinci kez iptal reddedilir.
+        ikinci_id = self._gonder("/api/ben/serbest/izinler", {"baslangic_gun": ikinci_gun, "hafta": 1}, 201)["izin_id"]
+        self._gonder(f"/api/ben/serbest/izinler/{ikinci_id}/iptal", None, 204)
+        self._gonder(f"/api/ben/serbest/izinler/{ikinci_id}/iptal", None, 422)
+
+        # İzin gününe ilerleyince izin KULLANILDI olur, fondaki tutar havuza aktarılır ve bildirim yazılır.
+        havuz_once = self._bakiye(havuz)
+        fon_once = self._bakiye(fon_hesap)
+        self._serbest_gun_ilerle(11)
+        self.assertEqual(self._bakiye(havuz) - havuz_once, fon_once)
+        self.assertEqual(self._bakiye(fon_hesap), 0)
+        izinler = {i["id"]: i for i in self._al("/api/ben/serbest")["izin"]["izinler"]}
+        self.assertEqual((izinler[izin_id]["durum"], izinler[izin_id]["odenen_kurus"]), ("KULLANILDI", fon_once))
+        self.assertTrue(any("İyi tatiller!" in b["mesaj"] for b in self._al("/api/ben/bildirimler")))
+
+        # Sonraki maaş gününde fona tekrar pay birikir; programdan ayrılınca fon bakiyesi vadesize döner.
+        self._serbest_gun_ilerle(31)
+        fon_kalan = self._bakiye(fon_hesap)
+        self.assertGreater(fon_kalan, 0)
+        self._gonder("/api/ben/serbest/ayril", None, 204)
+        self.assertEqual(self._bakiye(fon_hesap), 0)
+        self.assertEqual(self.sim.db.execute(
+            "SELECT tutar_kurus FROM islemler WHERE alan_hesap_id = ? AND aciklama = 'İzin Fonu kapanış aktarımı'",
+            (self.vadesiz["id"],)).fetchone()[0], fon_kalan)
+
+        once = (
+            _ozet(self.sim.db),
+            self.sim.db.execute("SELECT * FROM serbest_izin_fonlari").fetchall(),
+            self.sim.db.execute("SELECT * FROM serbest_izinler").fetchall(),
+        )
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual((
+            _ozet(yeniden.db),
+            yeniden.db.execute("SELECT * FROM serbest_izin_fonlari").fetchall(),
+            yeniden.db.execute("SELECT * FROM serbest_izinler").fetchall(),
+        ), once)
+        self.sim = yeniden
+
+    # İzin süresince simülasyon o müşteri için iş geliri üretmez.
+    def test_serbest_izinde_gelir_uretilmez(self):
+        from para import istanbul_saati
+
+        self._gonder("/api/ben/serbest/ayar", {
+            "tur": "SERBEST_MESLEK", "vergi_orani_onbinde": 2_000, "maas_kurus": 30_000 * TL,
+            "maas_gunu": 28, "beklenen_gelir_kurus": 100_000 * TL,
+        }, 204)
+        self._gonder("/api/ben/serbest/izin-ayar", {"aktif": True, "hedef_hafta": 6}, 204)
+        baslangic_gun = istanbul_saati(int(self.saat.zaman) + 2 * GUN).strftime("%Y-%m-%d")
+        izin_id = self._gonder("/api/ben/serbest/izinler", {"baslangic_gun": baslangic_gun, "hafta": 6}, 201)["izin_id"]
+        musteri_id, baslangic = self.sim.db.execute(
+            "SELECT musteri_id, baslangic FROM serbest_izinler WHERE id = ?", (izin_id,)).fetchone()
+        bitis = baslangic + 6 * 7 * GUN
+
+        self._serbest_gun_ilerle(45)
+        self.assertEqual(self.sim.db.execute(
+            "SELECT COUNT(*) FROM serbest_tahsilatlar WHERE musteri_id = ? AND elle = 0 AND zaman >= ? AND zaman < ?",
+            (musteri_id, baslangic, bitis)).fetchone()[0], 0)
+        self.assertEqual(self.sim.db.execute(
+            "SELECT durum FROM serbest_izinler WHERE id = ?", (izin_id,)).fetchone()[0], "KULLANILDI")
+
+    # Gece kilidi aralıkta eşiği aşan havaleyi reddeder, aralık dışında ve eşik altında dokunmaz.
+    def test_gece_kilidi(self):
+        import gece_kilidi
+        from datetime import timedelta
+        from para import istanbul_saati
+        self.assertTrue(gece_kilidi.aralikta(23, 7, 2) and gece_kilidi.aralikta(23, 7, 23) and gece_kilidi.aralikta(0, 7, 0))
+        self.assertFalse(gece_kilidi.aralikta(23, 7, 7) or gece_kilidi.aralikta(23, 7, 12) or gece_kilidi.aralikta(0, 7, 7))
+        self.assertFalse(self._al("/api/ben/gece-kilidi")["aktif"])
+        for hatali in ({"aktif": True, "baslangic_saat": 3, "bitis_saat": 3, "esik_kurus": 0},
+                       {"aktif": True, "baslangic_saat": 24, "bitis_saat": 3, "esik_kurus": 0}):
+            self._gonder("/api/ben/gece-kilidi", hatali, 422)
+        self._gonder("/api/ben/gece-kilidi", {"aktif": True, "baslangic_saat": 0, "bitis_saat": 7, "esik_kurus": 1_000 * TL}, 204)
+
+        # Ertesi gün 02:00'ye ilerlenir: eşik altı geçer, eşik üstü reddedilir.
+        yerel = istanbul_saati(int(self.saat.zaman))
+        gece = (yerel + timedelta(days=1)).replace(hour=2, minute=0, second=0, microsecond=0)
+        self.saat.zaman = int(gece.timestamp())
+        self.sim.ilerle(int(self.saat.zaman))
+        oz = self._al("/api/ben/gece-kilidi")
+        self.assertTrue(oz["su_an_kilitli"])
+        self.assertIn(self._havale(900 * TL)["karar"], ("ONAY", "UYARI"))
+        ret = self._havale(1_500 * TL)
+        self.assertEqual(ret["karar"], "RET")
+        self.assertIn("GECE_KILIDI", [k["kural"] for k in ret["kural_sonuclari"]])
+        oz = self._al("/api/ben/gece-kilidi")
+        self.assertEqual(oz["son_30_gun_engellenen"], 1)
+        self.assertEqual(oz["son_engellenenler"][0]["tutar_kurus"], 1_500 * TL)
+
+        # Sabah 09:00'da kilit yoktur.
+        self.saat.zaman = int(gece.replace(hour=9).timestamp())
+        self.sim.ilerle(int(self.saat.zaman))
+        self.assertFalse(self._al("/api/ben/gece-kilidi")["su_an_kilitli"])
+        self.assertNotIn("GECE_KILIDI", [k["kural"] for k in self._havale(1_500 * TL)["kural_sonuclari"]])
+
+        # Ayar günlükten yeniden kurulumda aynı kalır.
+        ayar = self._al("/api/ben/gece-kilidi")
+        m = self.sim.db.execute("SELECT musteri_id FROM hesaplar WHERE id = ?", (self.vadesiz["id"],)).fetchone()[0]
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual(gece_kilidi.ozet(yeniden.db, m, int(self.saat.zaman)), ayar)
+
     def test_kmh(self):
         import kmh
         from para import gun_baslangici, istanbul_saati

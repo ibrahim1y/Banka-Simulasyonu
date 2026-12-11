@@ -124,7 +124,9 @@ export default function BankaPaneli() {
       <KuralLaboratuvari />
 
       {/* kara para örüntüleri ve para akış ağı. */}
-      <AmlSenaryolari />
+      <div data-tanitim="aml">
+        <AmlSenaryolari />
+      </div>
 
       {seciliMusteri && <MusteriDetayi musteriId={seciliMusteri} kapat={kapat} />}
     </div>

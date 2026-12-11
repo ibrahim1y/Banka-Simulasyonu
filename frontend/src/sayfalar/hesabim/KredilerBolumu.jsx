@@ -684,12 +684,17 @@ export default function KredilerBolumu() {
         </Kutu>
       ) : (
         <div className="space-y-6">
-          <KrediNotuKarti krediNotu={kredi.kredi_notu} />
+          {/* tanıtım turunun hedefleri. */}
+          <div data-tanitim="kredi-notu">
+            <KrediNotuKarti krediNotu={kredi.kredi_notu} />
+          </div>
 
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <div className="min-w-0 space-y-6">
               <KrediBasvuruFormu secenekler={kredi.secenekler} yenile={yenile} />
-              <KmhKarti yenile={yenile} />
+              <div data-tanitim="kmh">
+                <KmhKarti yenile={yenile} />
+              </div>
 
               {/* Kurallar ve not aralıkları bilgi kutusu. */}
               <Kutu baslik="Kurallar ve faiz aralıkları">

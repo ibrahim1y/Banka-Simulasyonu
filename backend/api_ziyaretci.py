@@ -315,6 +315,25 @@ def post_serbest_aktar(istek: SerbestAktarimIstegi, m: int = Depends(musteri), s
 
 
 # Tampon fazlasını yatırıma aktarma ayarı.
+# Gece kilidi.
+class GeceKilidiIstegi(BaseModel):
+    aktif: bool
+    baslangic_saat: int = Field(ge=0, le=23)
+    bitis_saat: int = Field(ge=0, le=23)
+    esik_kurus: int = Field(ge=0, le=10_000_000)
+
+
+@router.get("/ben/gece-kilidi")
+def get_gece_kilidi(m: int = Depends(musteri), db=Depends(okuma_db)):
+    import gece_kilidi
+    return gece_kilidi.ozet(db, m, sorgular.simulasyon_zamani(db))
+
+
+@router.post("/ben/gece-kilidi", status_code=204)
+def post_gece_kilidi(istek: GeceKilidiIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.gece_kilidi, m, istek.aktif, istek.baslangic_saat, istek.bitis_saat, istek.esik_kurus)
+
+
 # Kredili mevduat hesabı (ek hesap).
 class KmhIstegi(BaseModel):
     limit_kurus: int = Field(ge=0, le=10_000_000)
@@ -361,6 +380,33 @@ def post_serbest_fatura_iptal(fatura_id: int, m: int = Depends(musteri), s: Ziya
 @router.post("/ben/serbest/faturalar/{fatura_id}/avans")
 def post_serbest_avans(fatura_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     return _calistir(s.serbest_avans, m, fatura_id)
+
+
+# Serbest çalışan izin fonu ayarı, izin planlama ve iptal uçları.
+class SerbestIzinAyarIstegi(BaseModel):
+    aktif: bool
+    hedef_hafta: int = Field(ge=1, le=6)
+
+
+class SerbestIzinIstegi(BaseModel):
+    baslangic_gun: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    hafta: int = Field(ge=1, le=6)
+
+
+@router.post("/ben/serbest/izin-ayar", status_code=204)
+def post_serbest_izin_ayar(istek: SerbestIzinAyarIstegi, m: int = Depends(musteri),
+                           s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.serbest_izin_ayar, m, istek.aktif, istek.hedef_hafta)
+
+
+@router.post("/ben/serbest/izinler", status_code=201)
+def post_serbest_izin(istek: SerbestIzinIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return _calistir(s.serbest_izin_planla, m, istek.baslangic_gun, istek.hafta)
+
+
+@router.post("/ben/serbest/izinler/{izin_id}/iptal", status_code=204)
+def post_serbest_izin_iptal(izin_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.serbest_izin_iptal, m, izin_id)
 
 # Kredi kartı limiti, artış uygunluğu ve geçmiş talepler.
 @router.get("/ben/kredi-karti/limit")

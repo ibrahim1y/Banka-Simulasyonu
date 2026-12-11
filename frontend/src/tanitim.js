@@ -55,7 +55,7 @@ export const TANITIM_ADIMLARI = [
       'Kredi notunuz yalnızca kart borçlarına değil, düzenli nakit akışınıza ve ödeme alışkanlığınıza göre anlık hesaplanır.',
   },
   {
-    yol: '/krediler',
+    yol: '/hesaplar',
     hedef: 'kmh',
     baslik: 'Korumalı ek hesap (KMH)',
     metin:

@@ -1,10 +1,12 @@
 // Krediler bölümü: kredi notu, ihtiyaç kredisi başvurusu, açık/kapanmış krediler, başvuru geçmişi ve kurallar.
 import { useEffect, useState } from 'react';
-import { useOutletContext } from 'react-router';
+import { Link, useOutletContext } from 'react-router';
 import { apiAl, apiGonder } from '../../api.js';
 import { tarihBicimle, zamanBicimle } from '../../bicim.js';
 // Kredi başvuru onayı için uygulama içi onay penceresi ve ayrıntı yardımcısı içe aktarılır.
 import OnayPenceresi from '../../bilesenler/OnayPenceresi.jsx';
+// Ödeme planı açılır pencerede gösterilir.
+import BilgiPenceresi from '../../bilesenler/BilgiPenceresi.jsx';
 import { birincilDugme, girdiSinifi, HataKutusu, ikincilDugme, Kutu } from '../../bilesenler/ortak.jsx';
 import { krediBasvuruAyrintilari } from '../../onay.js';
 import { gizliBicimle, useGizli } from '../../gizli.js';
@@ -22,8 +24,6 @@ import BolumBasligi from './BolumBasligi.jsx';
 // Serbest faizli kredi hesaplayıcı Birikim bölümünden buraya taşındı.
 import KrediHesaplayici from './KrediHesaplayici.jsx';
 import KrediNotuKarti from './KrediNotuKarti.jsx';
-// kredili mevduat hesabı (ek hesap) kartı.
-import KmhKarti from './KmhKarti.jsx';
 
 const VARSAYILAN_VADELER = [3, 6, 12, 24, 36];
 
@@ -54,14 +54,64 @@ function TaksitDurumRozeti({ durum }) {
 }
 
 // Yatay kaydırılabilir ödeme planı tablosu (ön değerlendirme veya açık kredi için ortak).
+// Dar ekranda her taksit alt alta bir kart olarak gösterilir, böylece yatay kaydırma gerekmez;
+// geniş ekranda tablo pencereye tam sığar.
 function OdemePlaniTablosu({ plan, durumGoster = false, gizli, baslikId }) {
   if (!plan?.length) return null;
+  const tutar = (kurus) => gizliBicimle(gizli, kurusuBicimle(kurus));
   return (
+    <>
+    <ol aria-labelledby={baslikId} className="space-y-2 md:hidden">
+      {plan.map((s) => (
+        <li key={s.sira} className="rounded-2xl border border-slate-200 p-3 text-sm dark:border-slate-800">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-semibold">
+              {s.sira}. taksit <span className="font-normal text-slate-500 dark:text-slate-400">· {tarihBicimle(s.vade)}</span>
+            </p>
+            <p className="font-semibold tabular-nums">{tutar(s.taksit_kurus)}</p>
+          </div>
+          <dl className="mt-2 grid grid-cols-3 gap-2 text-xs tabular-nums">
+            <div>
+              <dt className="text-slate-500 dark:text-slate-400">Anapara</dt>
+              <dd>{tutar(s.anapara_kurus)}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500 dark:text-slate-400">Faiz</dt>
+              <dd>{tutar(s.faiz_kurus)}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500 dark:text-slate-400">Vergi</dt>
+              <dd>{tutar(s.vergi_kurus)}</dd>
+            </div>
+          </dl>
+          <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-200 pt-2 text-xs dark:border-slate-800">
+            {durumGoster ? (
+              <>
+                <span className="text-slate-500 dark:text-slate-400">Durum</span>
+                <span>
+                  <TaksitDurumRozeti durum={s.durum} />
+                  {s.gecikme_faizi_kurus > 0 && (
+                    <span className="ml-1.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                      +{tutar(s.gecikme_faizi_kurus)}
+                    </span>
+                  )}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-slate-500 dark:text-slate-400">Kalan anapara</span>
+                <span className="tabular-nums">{tutar(s.kalan_anapara_kurus)}</span>
+              </>
+            )}
+          </div>
+        </li>
+      ))}
+    </ol>
     <div
       role="region"
       aria-labelledby={baslikId}
       tabIndex={0}
-      className="overflow-x-auto rounded-2xl border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 dark:border-slate-800"
+      className="hidden overflow-x-auto rounded-2xl border border-slate-200 focus-visible:outline-none md:block focus-visible:ring-2 focus-visible:ring-teal-600 dark:border-slate-800"
     >
       <table className="w-full min-w-[580px] border-collapse text-left text-xs">
         <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
@@ -115,6 +165,7 @@ function OdemePlaniTablosu({ plan, durumGoster = false, gizli, baslikId }) {
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 
@@ -372,21 +423,27 @@ function KrediBasvuruFormu({ secenekler, yenile }) {
 
                 {guncelOnSonuc.plan?.length > 0 && (
                   <div className="space-y-3">
+                    {/* Plan sayfa içinde açılmak yerine tam sığan bir pencerede gösterilir. */}
                     <button
                       type="button"
-                      aria-expanded={planAcik}
-                      onClick={() => setPlanAcik((onceki) => !onceki)}
+                      aria-haspopup="dialog"
+                      onClick={() => setPlanAcik(true)}
                       className={ikincilDugme}
                     >
-                      {planAcik ? 'Ödeme planını gizle' : 'Ödeme planını göster'}
+                      Ödeme planını göster
                     </button>
-                    {planAcik && (
+                    <BilgiPenceresi
+                      acik={planAcik}
+                      baslik="Ödeme planı"
+                      aciklama={`${gizliBicimle(gizli, kurusuBicimle(guncelOnSonuc.tutar_kurus))} · ${guncelOnSonuc.vade_ay} ay vade · ön değerlendirme`}
+                      kapat={() => setPlanAcik(false)}
+                    >
                       <OdemePlaniTablosu
                         plan={guncelOnSonuc.plan}
                         gizli={gizli}
                         baslikId="on-degerlendirme-baslik"
                       />
-                    )}
+                    </BilgiPenceresi>
                   </div>
                 )}
               </>
@@ -592,13 +649,9 @@ function AcikKrediKarti({ kredi, yenile }) {
 
       {/* Ödeme planı açma ve erken kapatma düğmeleri. */}
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          aria-expanded={planAcik}
-          onClick={() => setPlanAcik((onceki) => !onceki)}
-          className={ikincilDugme}
-        >
-          {planAcik ? 'Ödeme planını gizle' : 'Ödeme planı'}
+        {/* Ödeme planı pencerede açılır. */}
+        <button type="button" aria-haspopup="dialog" onClick={() => setPlanAcik(true)} className={ikincilDugme}>
+          Ödeme planı
         </button>
         {erken && (
           <button
@@ -646,14 +699,14 @@ function AcikKrediKarti({ kredi, yenile }) {
         </p>
       )}
 
-      {planAcik && (
-        <div className="space-y-2">
-          <h3 id={`kredi-plan-${kredi.id}`} className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-            Ödeme planı
-          </h3>
-          <OdemePlaniTablosu plan={kredi.plan} durumGoster gizli={gizli} baslikId={`kredi-plan-${kredi.id}`} />
-        </div>
-      )}
+      <BilgiPenceresi
+        acik={planAcik}
+        baslik="Ödeme planı"
+        aciklama={`${gizliBicimle(gizli, kurusuBicimle(kredi.tutar_kurus))} · ${kredi.vade_ay} ay · ${kredi.odenen_taksit}/${kredi.vade_ay} taksit ödendi`}
+        kapat={() => setPlanAcik(false)}
+      >
+        <OdemePlaniTablosu plan={kredi.plan} durumGoster gizli={gizli} baslikId={`kredi-plan-${kredi.id}`} />
+      </BilgiPenceresi>
     </div>
   );
 }
@@ -692,9 +745,15 @@ export default function KredilerBolumu() {
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <div className="min-w-0 space-y-6">
               <KrediBasvuruFormu secenekler={kredi.secenekler} yenile={yenile} />
-              <div data-tanitim="kmh">
-                <KmhKarti yenile={yenile} />
-              </div>
+              {/* Ek hesap vadesiz hesapla birlikte Hesaplar sayfasında yönetilir. */}
+              <Kutu baslik="Ek hesap (KMH)">
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                  Ek hesap vadesiz hesabınıza bağlıdır; limitini ve kullanımını hesabınızla birlikte görürsünüz.
+                </p>
+                <Link to="/hesaplar#ek-hesap" className={`${ikincilDugme} mt-3 inline-flex items-center`}>
+                  Hesaplar sayfasında aç
+                </Link>
+              </Kutu>
 
               {/* Kurallar ve not aralıkları bilgi kutusu. */}
               <Kutu baslik="Kurallar ve faiz aralıkları">

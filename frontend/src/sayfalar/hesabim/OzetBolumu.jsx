@@ -1,8 +1,9 @@
 // Hesabım ana ekranı (Özet): karşılama, toplam varlık, hızlı işlemler, hesap özetleri, bekleyen işlemler, son 5 hareket ve okunmamış bildirimler.
+import { useState } from 'react';
 import { Link, useOutletContext } from 'react-router';
 import { PROFILLER, etiket, tarihBicimle } from '../../bicim.js';
 import IslemSatiri from '../../bilesenler/IslemSatiri.jsx';
-import { Kutu } from '../../bilesenler/ortak.jsx';
+import { ikincilDugme, Kutu } from '../../bilesenler/ortak.jsx';
 import { gizliBicimle, useGizli } from '../../gizli.js';
 // Özet kredi notu kartı için not rengi yardımcısı içe aktarılır.
 import { notRengi } from '../../kredi.js';
@@ -68,6 +69,7 @@ export default function OzetBolumu() {
   const kumbaraBakiye = ben.kumbara?.bakiye_kurus ?? 0;
   const toplamVarlik = (vadesiz?.bakiye_kurus ?? 0) + kumbaraBakiye + vadeliToplam;
   const sonBes = hareketler.slice(0, 5);
+  const [sonHareketlerAcik, setSonHareketlerAcik] = useState(false);
 
   return (
     <div className="space-y-6">
@@ -105,7 +107,8 @@ export default function OzetBolumu() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-6">
           <div className="space-y-4">
-            <VadesizBakiye hesap={vadesiz} />
+            {/* Ek hesap ayarlarına Hesaplar sayfasından ulaşılır. */}
+            <VadesizBakiye hesap={vadesiz} kmhYolu="/hesaplar#ek-hesap" />
             {(kumbaraBakiye > 0 || vadeliToplam > 0) && (
               <p className="text-sm text-slate-600 dark:text-slate-400">
                 Toplam varlık (vadesiz + birikim):{' '}
@@ -132,12 +135,21 @@ export default function OzetBolumu() {
           <Kutu
             baslik="Son hareketler"
             sag={
-              <Link to="/hesaplar" className="text-sm font-medium text-teal-700 underline dark:text-teal-400">
+              <Link to="/hesaplar#hareketler" className="text-sm font-medium text-teal-700 underline dark:text-teal-400">
                 Tüm hareketler
               </Link>
             }
           >
-            {sonBes.length === 0 ? (
+            {/* Son hareketler kapalı başlar, dokununca açılır; ana ekran uzamaz. */}
+            <button
+              type="button"
+              aria-expanded={sonHareketlerAcik}
+              onClick={() => setSonHareketlerAcik((a) => !a)}
+              className={`${ikincilDugme} w-full ${sonHareketlerAcik ? 'mb-3' : ''}`}
+            >
+              {sonHareketlerAcik ? 'Son hareketleri gizle' : 'Son hareketleri göster'}
+            </button>
+            {!sonHareketlerAcik ? null : sonBes.length === 0 ? (
               <p className="text-sm text-slate-500 dark:text-slate-400">Henüz hareket yok.</p>
             ) : (
               <ul className="divide-y divide-slate-200 dark:divide-slate-800">

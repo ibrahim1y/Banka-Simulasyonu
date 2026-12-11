@@ -7,8 +7,9 @@ import { MASKE, gizliBicimle, gizliDegistir, useGizli } from '../../gizli.js';
 import { kurusuBicimle } from '../../para.js';
 
 // Vadesiz hesabın bakiyesi sayfanın en büyük öğesidir.
-export function VadesizBakiye({ hesap }) {
+export function VadesizBakiye({ hesap, kmhYolu = null }) {
   const gizli = useGizli();
+  const ekHesapLimiti = Math.max(0, -(hesap.alt_sinir_kurus ?? 0));
   const [lira, kurus] = kurusuBicimle(hesap.bakiye_kurus).split(',');
   return (
     <section aria-label={hesap.ad}>
@@ -53,6 +54,34 @@ export function VadesizBakiye({ hesap }) {
       <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
         {hesap.ad} · <span className="font-mono">{hesap.numara}</span>
       </p>
+      {/* Ek hesap (KMH) vadesiz hesapla bütünleşik gösterilir: büyük rakam hesabın kendi bakiyesi,
+          altında ek hesap limiti dahil harcanabilecek tutar. KMH yoksa ikisi aynıdır. */}
+      <dl className="mt-4 grid max-w-md grid-cols-2 gap-3 rounded-2xl bg-white p-4 text-sm dark:bg-slate-900">
+        <div>
+          <dt className="text-xs text-slate-500 dark:text-slate-400">Bakiye</dt>
+          <dd className={`mt-0.5 font-semibold tabular-nums ${hesap.bakiye_kurus < 0 ? 'text-rose-700 dark:text-rose-300' : ''}`}>
+            {gizliBicimle(gizli, kurusuBicimle(hesap.bakiye_kurus))}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-slate-500 dark:text-slate-400">Kullanılabilir bakiye</dt>
+          <dd className="mt-0.5 font-semibold tabular-nums">{gizliBicimle(gizli, kurusuBicimle(Math.max(0, kullanilabilir(hesap))))}</dd>
+        </div>
+        {ekHesapLimiti > 0 && (
+          <p className="col-span-2 text-xs text-slate-500 dark:text-slate-400">
+            Ek hesap (KMH) limiti {gizliBicimle(gizli, kurusuBicimle(ekHesapLimiti))}
+            {hesap.bakiye_kurus < 0 && <> · kullanılan {gizliBicimle(gizli, kurusuBicimle(-hesap.bakiye_kurus))}</>}
+            {kmhYolu && (
+              <>
+                {' · '}
+                <Link to={kmhYolu} className="font-medium text-teal-700 underline dark:text-teal-400">
+                  Ek hesap ayarları
+                </Link>
+              </>
+            )}
+          </p>
+        )}
+      </dl>
     </section>
   );
 }

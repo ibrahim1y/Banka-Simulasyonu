@@ -1,5 +1,5 @@
 // Hesaplar ve hareketler bölümü: hesap listesi, takma ad, tüm hareketler ve harcama analizi.
-import { useOutletContext } from 'react-router';
+import { useLocation, useOutletContext } from 'react-router';
 // Gider etiketleri özeti.
 import { useCallback, useEffect, useState } from 'react';
 import { apiAl } from '../../api.js';
@@ -14,11 +14,22 @@ import { KrediOzeti, VadesizBakiye } from './Hesaplarim.jsx';
 import TakmaAdKarti from './TakmaAdKarti.jsx';
 // Ortak hesap kartı içe aktarılır.
 import OrtakHesapKarti from './OrtakHesapKarti.jsx';
+// kredili mevduat hesabı (ek hesap) kartı.
+import KmhKarti from './KmhKarti.jsx';
 
 export default function HesaplarBolumu() {
   // KrediOzeti bağlantısı ve son ekstre bilgisi için ekstre bağlamdan alınır.
   const { ben, hareketler, analiz, vadeli, ekstre, dahaFazla, sonaGelindi, eskilerYukleniyor, yenile, etiketleriTazele } = useOutletContext();
   const gizli = useGizli();
+  // "#ek-hesap" veya "#hareketler" bağlantısıyla gelindiğinde ilgili karta kaydırılır.
+  const { hash } = useLocation();
+  // Grafik ve ek hesap kartı sonradan yüklenip yukarıdaki alanı büyüttüğü için kaydırma içerik oturduktan sonra yinelenir.
+  useEffect(() => {
+    if (hash !== '#ek-hesap' && hash !== '#hareketler') return undefined;
+    const kaydir = () => document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
+    const zamanlayicilar = [100, 700, 1500].map((ms) => window.setTimeout(kaydir, ms));
+    return () => zamanlayicilar.forEach((z) => window.clearTimeout(z));
+  }, [hash]);
   // Etiket özeti ayrı getirilir; etiket değişince özet ve yüklü hareketlerin etiketleri yenilenir.
   const [etiketOzeti, setEtiketOzeti] = useState(null);
   const ozetiGetir = useCallback(() => apiAl('/api/ben/etiketler').then(setEtiketOzeti, () => {}), []);
@@ -50,9 +61,16 @@ export default function HesaplarBolumu() {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-6">
-          <VadesizBakiye hesap={vadesiz} />
+          <VadesizBakiye hesap={vadesiz} kmhYolu="#ek-hesap" />
+          {/* Ek hesap yönetimi Krediler'den vadesiz hesabın yanına taşındı. */}
+          <div id="ek-hesap" data-tanitim="kmh" className="scroll-mt-24">
+            <KmhKarti yenile={yenile} />
+          </div>
           <HarcamaAnalizi analiz={analiz} />
+          {/* Hareketler kapalı başlar; "Tüm hareketler" bağlantısıyla gelindiğinde açık açılır. */}
+          <div id="hareketler" className="scroll-mt-24">
           <Hareketler
+            acikBasla={hash === '#hareketler'}
             hareketler={hareketler}
             musteriId={ben.id}
             dahaFazla={dahaFazla}
@@ -61,6 +79,7 @@ export default function HesaplarBolumu() {
             etiketDegisti={etiketDegisti}
             etiketAdlari={etiketOzeti?.etiketler.map((e) => e.etiket) ?? []}
           />
+          </div>
         </div>
         <div className="min-w-0 space-y-5">
           {/* Hesaplar bölümündeki KrediOzeti kartı yeni kart ayrıntı adresine bağlanır. */}

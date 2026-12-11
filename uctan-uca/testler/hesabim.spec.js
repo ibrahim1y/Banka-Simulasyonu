@@ -32,6 +32,8 @@ test('havale onaylanır, bakiye düşer ve panelde görünür', async ({ page })
   await expect(page.getByText('₺23.765,44').first()).toBeVisible();
   // Tüm hesap hareketleri Hesaplar bölümünde listelenir.
   await bolumeGit(page, 'Hesaplar');
+  // Hareket listesi kapalı başlar.
+  await kutu(page, 'Hesap hareketleri').getByRole('button', { name: 'Göster' }).click();
   await expect(kutu(page, 'Hesap hareketleri')).toContainText('₺1.234,56');
 
   await page.getByRole('link', { name: 'Banka Paneli' }).click();
@@ -49,6 +51,8 @@ test('bakiyeyi aşan havale reddedilir ve para hareket etmez', async ({ page }) 
   await expect(page.getByText('₺25.000,00').first()).toBeVisible();
   // Reddedilen işlem kaydı Hesaplar bölümündeki hareket listesinde doğrulanır.
   await bolumeGit(page, 'Hesaplar');
+  // Hareket listesi kapalı başlar.
+  await kutu(page, 'Hesap hareketleri').getByRole('button', { name: 'Göster' }).click();
   await expect(kutu(page, 'Hesap hareketleri')).toContainText('Reddedildi');
 });
 
@@ -252,6 +256,8 @@ test('hazır geçmişli müşteri geçmiş hareketleriyle açılır', async ({ p
   await page.getByRole('button', { name: 'Hazır geçmişli müşteriyle başla' }).click();
   await expect(page.getByRole('heading', { name: /^Merhaba, / })).toBeVisible();
   await bolumeGit(page, 'Hesaplar');
+  // Hareket listesi kapalı başlar.
+  await kutu(page, 'Hesap hareketleri').getByRole('button', { name: 'Göster' }).click();
   await expect(kutu(page, 'Hesap hareketleri').getByRole('listitem').nth(4)).toBeVisible();
   await page.getByRole('button', { name: /Bildirimler/ }).click();
   await expect(page.getByText(/geçmişindeki maaşlar, harcamalar/)).toBeVisible();

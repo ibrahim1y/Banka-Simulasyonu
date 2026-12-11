@@ -1,3 +1,4 @@
+import { useId, useState } from 'react';
 import { gunBasligi } from '../../bicim.js';
 import IslemSatiri from '../../bilesenler/IslemSatiri.jsx';
 import { ikincilDugme, Kutu } from '../../bilesenler/ortak.jsx';
@@ -15,9 +16,31 @@ const gunlereBol = (hareketler) => {
 
 // Müşterinin hesap hareketleri, yeniden eskiye. Reddedilen işlemler de listelenir ama bakiyeyi etkilemez.
 // etiketDegisti ve etiketAdlari gider etiketleme için satırlara iletilir.
-export default function Hareketler({ hareketler, musteriId, dahaFazla, sonaGelindi, yukleniyor, etiketDegisti, etiketAdlari }) {
+// Liste kapalı başlar ve başlıktaki düğmeyle açılır; sayfa gereksiz uzamaz.
+// acikBasla verilirse (ör. "Tüm hareketler" bağlantısıyla gelindiğinde) açık başlar.
+export default function Hareketler({ hareketler, musteriId, dahaFazla, sonaGelindi, yukleniyor, etiketDegisti, etiketAdlari, acikBasla = false }) {
+  const [acik, setAcik] = useState(null);
+  const gorunur = acik ?? acikBasla;
+  const listeId = useId();
   return (
-    <Kutu baslik="Hesap hareketleri">
+    <Kutu
+      baslik="Hesap hareketleri"
+      sag={
+        <button
+          type="button"
+          aria-expanded={gorunur}
+          aria-controls={listeId}
+          onClick={() => setAcik(!gorunur)}
+          className="min-h-11 rounded-full px-4 text-sm font-medium text-teal-700 hover:bg-teal-50 dark:text-teal-400 dark:hover:bg-slate-800"
+        >
+          {gorunur ? 'Gizle' : 'Göster'}
+        </button>
+      }
+    >
+      {!gorunur ? (
+        <p className="text-sm text-slate-500 dark:text-slate-400">Hareketleri görmek için “Göster”e dokunun.</p>
+      ) : (
+      <div id={listeId}>
       {hareketler.length === 0 ? (
         <p className="text-sm text-slate-500">Henüz hareket yok.</p>
       ) : (
@@ -36,6 +59,8 @@ export default function Hareketler({ hareketler, musteriId, dahaFazla, sonaGelin
         <button type="button" onClick={dahaFazla} disabled={yukleniyor} className={`${ikincilDugme} mt-3 w-full`}>
           {yukleniyor ? 'Yükleniyor…' : 'Daha eski hareketler'}
         </button>
+      )}
+      </div>
       )}
     </Kutu>
   );

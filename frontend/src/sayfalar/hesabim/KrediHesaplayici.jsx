@@ -1,6 +1,8 @@
 // Yalnızca bilgilendirme amaçlı, KKDF (%15) ve BSMV (%15) dahil tüketici kredisi hesaplayıcı kartı.
 import { useState } from 'react';
 import { girdiSinifi, ikincilDugme, Kutu } from '../../bilesenler/ortak.jsx';
+// Hesaplanan ödeme planı açılır pencerede gösterilir.
+import BilgiPenceresi from '../../bilesenler/BilgiPenceresi.jsx';
 import { krediPlani } from '../../faiz.js';
 import { kurusuBicimle, tutariKurusaCevir } from '../../para.js';
 
@@ -122,18 +124,47 @@ export default function KrediHesaplayici() {
             </p>
 
             <div>
-              <button
-                type="button"
-                aria-expanded={planAcik}
-                onClick={() => setPlanAcik((onceki) => !onceki)}
-                className={ikincilDugme}
-              >
-                {planAcik ? 'Ödeme planını gizle' : 'Ödeme planını göster'}
+              <button type="button" aria-haspopup="dialog" onClick={() => setPlanAcik(true)} className={ikincilDugme}>
+                Ödeme planını göster
               </button>
             </div>
 
-            {planAcik && (
-              <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
+            <BilgiPenceresi
+              acik={planAcik}
+              baslik="Ödeme planı"
+              aciklama={`${kurusuBicimle(anaparaKurus)} · ${vadeSayi} ay · aylık %${aylikFaiz} faiz (hesaplayıcı)`}
+              kapat={() => setPlanAcik(false)}
+            >
+              {/* Dar ekranda her ay alt alta bir kart olarak gösterilir; yatay kaydırma gerekmez. */}
+              <ol className="space-y-2 md:hidden">
+                {plan.satirlar.map((s) => (
+                  <li key={s.ay} className="rounded-2xl border border-slate-200 p-3 text-sm dark:border-slate-800">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold">{s.ay}. ay</p>
+                      <p className="font-semibold tabular-nums">{kurusuBicimle(s.taksitKurus)}</p>
+                    </div>
+                    <dl className="mt-2 grid grid-cols-3 gap-2 text-xs tabular-nums">
+                      <div>
+                        <dt className="text-slate-500 dark:text-slate-400">Anapara</dt>
+                        <dd>{kurusuBicimle(s.anaparaKurus)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500 dark:text-slate-400">Faiz</dt>
+                        <dd>{kurusuBicimle(s.faizKurus)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500 dark:text-slate-400">KKDF + BSMV</dt>
+                        <dd>{kurusuBicimle(s.kkdfKurus + s.bsmvKurus)}</dd>
+                      </div>
+                    </dl>
+                    <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-200 pt-2 text-xs dark:border-slate-800">
+                      <span className="text-slate-500 dark:text-slate-400">Kalan anapara</span>
+                      <span className="tabular-nums">{kurusuBicimle(s.kalanAnaparaKurus)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              <div className="hidden overflow-x-auto rounded-2xl border border-slate-200 md:block dark:border-slate-800">
                 <table className="w-full min-w-[34rem] border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
@@ -161,7 +192,7 @@ export default function KrediHesaplayici() {
                   </tbody>
                 </table>
               </div>
-            )}
+            </BilgiPenceresi>
           </div>
         )}
       </div>

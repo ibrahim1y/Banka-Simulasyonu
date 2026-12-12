@@ -160,8 +160,12 @@ class IslemMotoru:
             if istek.kart_id is None:
                 raise GecersizIstek("Kart harcamasında kart belirtilmeli")
             kart = self.db.execute("SELECT * FROM kartlar WHERE id = ?", (istek.kart_id,)).fetchone()
-            if kart is None or kart["hesap_id"] != gonderen["id"]:
+            # İtiraz iadesi kartın bağlı olduğu hesaba gelen KART_HARCAMA işlemidir; harcama kurallarına tabi değildir.
+            iade = istek.musteri_id is None and kart is not None and kart["hesap_id"] == alan["id"]
+            if kart is None or (kart["hesap_id"] != gonderen["id"] and not iade):
                 raise GecersizIstek("Kart bu hesaba bağlı değil")
+            if iade:
+                kart = None
         elif istek.kart_id is not None:
             raise GecersizIstek("Kart yalnızca kart harcamasında kullanılabilir")
         return gonderen, alan, kart
@@ -205,7 +209,8 @@ class IslemMotoru:
             # Sanal kart yalnız internet alışverişinde geçer.
             if kart["tur"] == "SANAL" and self._kategori(istek.is_yeri_id) != "E_TICARET":
                 sonuclar.append(KuralSonucu("SANAL_KART_FIZIKSEL", "RET", "Sanal kart yalnız internet alışverişinde kullanılır"))
-            harcanan = self._bugunku_toplam("kart_id", kart["id"], "KART_HARCAMA", istek.zaman)
+            # Karta gelen itiraz iadeleri günlük harcamaya sayılmaz; yalnız kart hesabından çıkanlar toplanır.
+            harcanan = self._bugunku_toplam("kart_id", kart["id"], "KART_HARCAMA", istek.zaman, gonderen_hesap_id=kart["hesap_id"])
             if harcanan + istek.tutar_kurus > kart["gunluk_limit_kurus"]:
                 kalan = max(kart["gunluk_limit_kurus"] - harcanan, 0)
                 sonuclar.append(KuralSonucu(
@@ -231,13 +236,15 @@ class IslemMotoru:
         satir = self.db.execute("SELECT kategori FROM is_yerleri WHERE id = ?", (is_yeri_id,)).fetchone()
         return satir[0] if satir else None
 
-    def _bugunku_toplam(self, sutun: str, deger: int, tur: str, zaman: int) -> int:
+    def _bugunku_toplam(self, sutun: str, deger: int, tur: str, zaman: int, gonderen_hesap_id: int | None = None) -> int:
         """İstanbul saatine göre aynı gün içinde gerçekleşen (reddedilmemiş) işlemlerin toplamı."""
         baslangic = gun_baslangici(zaman)
+        # gonderen_hesap_id verilirse yalnız o hesaptan çıkan işlemler toplanır.
+        gonderen_kosulu = " AND gonderen_hesap_id = ?" if gonderen_hesap_id is not None else ""
         satir = self.db.execute(
             f"SELECT COALESCE(SUM(tutar_kurus), 0) FROM islemler"
-            f" WHERE {sutun} = ? AND tur = ? AND karar <> 'RET' AND zaman >= ? AND zaman < ?",
-            (deger, tur, baslangic, baslangic + GUN),
+            f" WHERE {sutun} = ? AND tur = ? AND karar <> 'RET' AND zaman >= ? AND zaman < ?{gonderen_kosulu}",
+            (deger, tur, baslangic, baslangic + GUN, *([gonderen_hesap_id] if gonderen_hesap_id is not None else [])),
         ).fetchone()
         return satir[0]
 

@@ -263,7 +263,10 @@ def get_hareketler(db=Depends(okuma_db), m: int = Depends(musteri), hesap_id: in
     # kart_id verilirse yalnız o kartla yapılan harcamalar gelir; müşteri süzgeci başkasının kartını engeller.
     # Giderlere müşterinin etiketi eklenir.
     import etiket
-    return etiket.islemlere_ekle(db, m, sorgular.islemler(db, musteri_id=m, hesap_id=hesap_id, once=once, adet=adet, kart_id=kart_id))
+    # Kart harcamalarına itiraz uygunluğu ve mevcut itiraz durumu eklenir.
+    import itiraz
+    hareketler = etiket.islemlere_ekle(db, m, sorgular.islemler(db, musteri_id=m, hesap_id=hesap_id, once=once, adet=adet, kart_id=kart_id))
+    return itiraz.islemlere_ekle(db, m, hareketler, sorgular.simulasyon_zamani(db))
 
 
 # Ortak hesap: açma, davet koduyla katılma, para koyma, çekme, havale, üye limiti ve üyelik.
@@ -366,6 +369,34 @@ def post_islem_etiketi(islem_id: int, istek: EtiketIstegi, m: int = Depends(must
 @router.post("/ben/etiket-kurallari/{alan_hesap_id}/sil", status_code=204)
 def delete_etiket_kurali(alan_hesap_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     _calistir(s.etiket_kurali_sil, m, alan_hesap_id)
+# Harcama itirazı açma, listeleme ve geri çekme uçları.
+class ItirazIstegi(BaseModel):
+    islem_id: int
+    neden: Literal["TANIMIYORUM", "MUKERRER", "URUN_GELMEDI", "IADE_YAPILMADI", "TUTAR_FARKLI"]
+    aciklama: str | None = Field(default=None, max_length=280)
+    dogru_tutar_kurus: int | None = Field(default=None, gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    karti_kapat: bool = False
+
+
+@router.get("/ben/itirazlar")
+def get_itirazlar(db=Depends(okuma_db), m: int = Depends(musteri)):
+    import itiraz
+    return {
+        "itirazlar": itiraz.liste(db, m),
+        "nedenler": [{"kod": kod, "ad": itiraz.NEDEN_ADLARI[kod]} for kod in itiraz.ITIRAZ_NEDENLERI],
+    }
+
+
+@router.post("/ben/itirazlar", status_code=201)
+def post_itiraz(istek: ItirazIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    return {"itiraz_id": _calistir(
+        s.itiraz_ac, m, istek.islem_id, istek.neden, istek.aciklama, istek.dogru_tutar_kurus, istek.karti_kapat,
+    )}
+
+
+@router.post("/ben/itirazlar/{itiraz_id}/iptal", status_code=204)
+def post_itiraz_iptal(itiraz_id: int, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
+    _calistir(s.itiraz_iptal, m, itiraz_id)
 
 
 @router.get("/ben/bildirimler")
@@ -386,6 +417,48 @@ def post_havale(istek: HavaleIstegi, m: int = Depends(musteri), s: ZiyaretciServ
 @router.post("/ben/kart-harcama")
 def post_kart_harcamasi(istek: KartHarcamaIstegi, m: int = Depends(musteri), s: ZiyaretciServisi = Depends(servis)):
     return _sonuc(_calistir(s.kart_harcamasi, m, istek.kart_id, istek.is_yeri_id, istek.tutar_kurus, istek.taksit))
+# Karekod ile ödeme istek modelleri ve uçları.
+class KarekodCozIstegi(BaseModel):
+    kod: str = Field(min_length=1, max_length=64)
+
+
+class KarekodOlusturIstegi(BaseModel):
+    is_yeri_id: int
+    tutar_kurus: int = Field(default=0, ge=0, le=EN_YUKSEK_TUTAR_KURUS)
+
+
+class KarekodOdemeIstegi(BaseModel):
+    kod: str = Field(min_length=1, max_length=64)
+    kart_id: int
+    tutar_kurus: int | None = Field(default=None, gt=0, le=EN_YUKSEK_TUTAR_KURUS)
+    taksit: int = Field(default=1, ge=1, le=12)
+
+
+@router.get("/ben/karekod/kasalar")
+def get_karekod_kasalar(db=Depends(okuma_db), _m: int = Depends(musteri)):
+    import karekod
+    return {"kasalar": karekod.kasa_listesi(db)}
+
+
+@router.post("/ben/karekod/olustur")
+def post_karekod_olustur(istek: KarekodOlusturIstegi, db=Depends(okuma_db), _m: int = Depends(musteri)):
+    import karekod
+    return {"kod": _calistir(karekod.kasa_kodu_olustur, db, istek.is_yeri_id, istek.tutar_kurus)}
+
+
+@router.post("/ben/karekod/coz")
+def post_karekod_coz(istek: KarekodCozIstegi, db=Depends(okuma_db), _m: int = Depends(musteri)):
+    import karekod
+    return _calistir(karekod.kod_coz, db, istek.kod)
+
+
+@router.post("/ben/karekod/ode")
+def post_karekod_ode(istek: KarekodOdemeIstegi, db=Depends(okuma_db), m: int = Depends(musteri),
+                     s: ZiyaretciServisi = Depends(servis)):
+    import karekod
+    cozum = _calistir(karekod.kod_coz, db, istek.kod)
+    tutar = _calistir(karekod.odeme_tutari, cozum, istek.tutar_kurus)
+    return _sonuc(_calistir(s.kart_harcamasi, m, istek.kart_id, cozum["is_yeri_id"], tutar, istek.taksit))
 
 
 # Kredi kartı ekstreleri, bu dönemki harcamalar, taksitler ve faiz oranları.

@@ -8,6 +8,8 @@ import { kartDurumBilgisi, kartSonDortHane } from '../../kartlar.js';
 import { kurusuBicimle } from '../../para.js';
 import BolumBasligi from './BolumBasligi.jsx';
 import KartGorseli from './KartGorseli.jsx';
+// Kartlar bölümünde harcama itirazlarını gösteren kart (KartlarBolumu yalnızca yönlendirme yapar).
+import ItirazlarKarti from './ItirazlarKarti.jsx';
 
 // İşlem menüsü satırlarının ortak simgesi.
 function MenuSimgesi({ cizim }) {
@@ -281,6 +283,8 @@ export default function KartAyrintisi() {
           </ul>
         </nav>
       </Kutu>
+      {/* Müşterinin harcama itirazları listesi. */}
+      <ItirazlarKarti yenile={yenile} />
     </div>
   );
 }

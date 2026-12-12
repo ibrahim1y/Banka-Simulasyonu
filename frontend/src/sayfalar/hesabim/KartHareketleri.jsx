@@ -163,7 +163,16 @@ export default function KartHareketleri() {
                 <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-400">{gun.baslik}</h3>
                 <ul className="divide-y divide-slate-200 dark:divide-slate-800">
                   {gun.liste.map((islem) => (
-                    <IslemSatiri key={islem.id} islem={islem} musteriId={ben.id} />
+                    // İtiraz açıldıktan sonra kart hareketleri ve hesap özeti yenilenir.
+                    <IslemSatiri
+                      key={islem.id}
+                      islem={islem}
+                      musteriId={ben.id}
+                      itirazDegisti={async () => {
+                        setYenileSayaci((n) => n + 1);
+                        await yenile();
+                      }}
+                    />
                   ))}
                 </ul>
               </div>

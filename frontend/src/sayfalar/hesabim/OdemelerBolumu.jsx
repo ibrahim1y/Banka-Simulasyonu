@@ -7,6 +7,8 @@ import BolumBasligi from './BolumBasligi.jsx';
 import DuzenliOdemeler from './DuzenliOdemeler.jsx';
 import IslemFormlari from './IslemFormlari.jsx';
 import ParaIste from './ParaIste.jsx';
+// Karekod ile ödeme kartı.
+import KarekodKarti from './KarekodKarti.jsx';
 
 const GECERLI_SEKMELER = ['havale', 'kart', 'borc'];
 
@@ -40,6 +42,8 @@ export default function OdemelerBolumu() {
         <div className="min-w-0 space-y-6">
           {/* Ekstre taksit ayarları işlem formuna iletilir. */}
           <IslemFormlari ben={ben} yenile={yenile} sekme={sekme} setSekme={sekmeDegistir} bekleyenler={bekleyenIslemler} ekstre={ekstre} />
+          {/* Karekod ile ödeme ve deneme kasa ekranı kartı. */}
+          <KarekodKarti ben={ben} yenile={yenile} />
           <ParaIste ben={ben} istekler={istekler} yenile={yenile} />
           <DuzenliOdemeler ben={ben} talimatlar={talimatlar} yenile={yenile} />
         </div>

@@ -78,6 +78,11 @@ export default function HesaplarBolumu() {
             yukleniyor={eskilerYukleniyor}
             etiketDegisti={etiketDegisti}
             etiketAdlari={etiketOzeti?.etiketler.map((e) => e.etiket) ?? []}
+            // İtiraz açıldıktan sonra hesap özeti ve hareket listesi yenilenir.
+            itirazDegisti={() => {
+              yenile();
+              etiketleriTazele();
+            }}
           />
           </div>
         </div>

@@ -1743,6 +1743,185 @@ class ZiyaretciTestleri(unittest.TestCase):
         self.assertEqual(kmh.faiz_hesapla([3_000 * TL] * 30), (12_750 * TL // 100, 3_825 * TL // 100))
 
 
+    # Statik ve dinamik karekodla ödeme, doğrulama hataları ve günlükten yeniden kurulum testi.
+    def test_karekod_ile_odeme(self):
+        kasalar = self._al("/api/ben/karekod/kasalar")["kasalar"]
+        self.assertGreater(len(kasalar), 0)
+        self.assertTrue(all(k["kategori"] != "FATURA" for k in kasalar))
+        kategori_sayilari = {}
+        for k in kasalar:
+            kategori_sayilari[k["kategori"]] = kategori_sayilari.get(k["kategori"], 0) + 1
+        self.assertTrue(all(adet <= 2 for adet in kategori_sayilari.values()))
+
+        kasa = kasalar[0]
+        statik_cozum = self._gonder("/api/ben/karekod/coz", {"kod": kasa["statik_kod"]})
+        self.assertEqual(
+            (statik_cozum["is_yeri_id"], statik_cozum["ad"], statik_cozum["kategori"], statik_cozum["tutar_kurus"], statik_cozum["kod"]),
+            (kasa["is_yeri_id"], kasa["ad"], kasa["kategori"], None, kasa["statik_kod"]),
+        )
+
+        # Statik karekodda tutar zorunludur; tutarla ödeme bakiyeyi düşürür ve hareketlerde görünür.
+        self._gonder("/api/ben/karekod/ode", {"kod": kasa["statik_kod"], "kart_id": self.banka_karti["id"]}, 422)
+        once = self._bakiye(self.vadesiz["id"])
+        sonuc = self._gonder(
+            "/api/ben/karekod/ode",
+            {"kod": kasa["statik_kod"], "kart_id": self.banka_karti["id"], "tutar_kurus": 250 * TL},
+        )
+        self.assertEqual(sonuc["karar"], "ONAY")
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once - 250 * TL)
+        hareket = self._al("/api/ben/hareketler")[0]
+        self.assertEqual((hareket["tur"], hareket["tutar_kurus"], hareket["aciklama"]), ("KART_HARCAMA", 250 * TL, kasa["ad"]))
+
+        # Dinamik karekod (125,50 TL): farklı tutar reddedilir, tutarsız istek karekod tutarıyla onaylanır.
+        dinamik = self._gonder(
+            "/api/ben/karekod/olustur",
+            {"is_yeri_id": kasa["is_yeri_id"], "tutar_kurus": 12_550},
+        )["kod"]
+        self.assertEqual(self._gonder("/api/ben/karekod/coz", {"kod": dinamik})["tutar_kurus"], 12_550)
+        self._gonder(
+            "/api/ben/karekod/ode",
+            {"kod": dinamik, "kart_id": self.banka_karti["id"], "tutar_kurus": 10_000},
+            422,
+        )
+        once_dinamik = self._bakiye(self.vadesiz["id"])
+        sonuc_dinamik = self._gonder("/api/ben/karekod/ode", {"kod": dinamik, "kart_id": self.banka_karti["id"]})
+        self.assertEqual(sonuc_dinamik["karar"], "ONAY")
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once_dinamik - 12_550)
+
+        # Kontrol hanesi bozuk kod reddedilir; küçük harfli ve boşluklu kod çözülür.
+        bozuk = dinamik[:-1] + ("0" if dinamik[-1] != "0" else "1")
+        self._gonder("/api/ben/karekod/coz", {"kod": bozuk}, 422)
+        self._gonder("/api/ben/karekod/ode", {"kod": bozuk, "kart_id": self.banka_karti["id"]}, 422)
+        kucuk = self._gonder("/api/ben/karekod/coz", {"kod": f"  {dinamik.lower()}  "})
+        self.assertEqual((kucuk["is_yeri_id"], kucuk["tutar_kurus"], kucuk["kod"]), (kasa["is_yeri_id"], 12_550, dinamik))
+
+        # FATURA kategorisindeki iş yeri için karekod oluşturulamaz.
+        fatura = self._al("/api/is-yerleri?kategori=FATURA")[0]
+        self._gonder("/api/ben/karekod/olustur", {"is_yeri_id": fatura["id"], "tutar_kurus": 0}, 422)
+
+        # Olay günlüğünden yeniden kurulumda bakiye ve veritabanı özeti korunur.
+        son_bakiye = self._bakiye(self.vadesiz["id"])
+        once_ozet = _ozet(self.sim.db)
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        self.assertEqual(_ozet(yeniden.db), once_ozet)
+        self.sim = yeniden
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), son_bakiye)
+
+
+    # Harcama itirazı açma, kart kapatma, 3 gün sonra kabul/iade, bildirim ve yeniden oynatma.
+    def test_harcama_itirazi_kabul_ve_iade(self):
+        once_bakiye = self._bakiye(self.vadesiz["id"])
+        harcama_oncesi_zaman = int(self.saat.zaman)
+        harcama = self._gonder("/api/ben/kart-harcama", {
+            "kart_id": self.banka_karti["id"], "is_yeri_id": self.market["id"], "tutar_kurus": 400 * TL,
+        })
+        self.assertEqual(harcama["karar"], "ONAY")
+        islem_id = harcama["islem_id"]
+        self.assertEqual(self._bakiye(self.vadesiz["id"]), once_bakiye - 400 * TL)
+
+        # TANIMIYORUM ile itiraz açılır ve istenirse kart kapatılır; aynı işleme ikinci itiraz reddedilir.
+        itiraz_id = self._gonder("/api/ben/itirazlar", {
+            "islem_id": islem_id, "neden": "TANIMIYORUM", "aciklama": "Bu harcamayı yapmadım", "karti_kapat": True,
+        }, 201)["itiraz_id"]
+        self._gonder("/api/ben/itirazlar", {"islem_id": islem_id, "neden": "TANIMIYORUM"}, 422)
+        kart_durumu = self.sim.db.execute("SELECT durum FROM kartlar WHERE id = ?", (self.banka_karti["id"],)).fetchone()[0]
+        self.assertEqual(kart_durumu, "BLOKE")
+
+        # Hareketlerde itiraz dolu, itiraz_edilebilir ise False görünür.
+        hareketler = {h["id"]: h for h in self._al(f"/api/ben/hareketler?hesap_id={self.vadesiz['id']}")}
+        self.assertEqual(hareketler[islem_id]["itiraz"], {"id": itiraz_id, "durum": "INCELEMEDE"})
+        self.assertFalse(hareketler[islem_id]["itiraz_edilebilir"])
+
+        # 3 gün + bir süre ilerlenince karar verilir, tutar vadesize iade edilir ve bildirim yazılır.
+        self.saat.zaman += 4 * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+        liste = self._al("/api/ben/itirazlar")["itirazlar"]
+        kayit = next(k for k in liste if k["id"] == itiraz_id)
+        self.assertEqual(kayit["durum"], "KABUL")
+        self.assertIsNotNone(kayit["iade_islem_id"])
+        diger_gelen = self.sim.db.execute(
+            "SELECT COALESCE(SUM(tutar_kurus), 0) FROM islemler"
+            " WHERE alan_hesap_id = ? AND tur = 'HAVALE' AND kaynak = 'SIMULASYON' AND karar <> 'RET' AND zaman > ?",
+            (self.vadesiz["id"], harcama_oncesi_zaman),
+        ).fetchone()[0]
+        self.assertEqual(self._bakiye(self.vadesiz["id"]) - diger_gelen, once_bakiye)
+        mesajlar = [b["mesaj"] for b in self._al("/api/ben/bildirimler")]
+        self.assertTrue(any("itirazınız kabul edildi" in m and "iade edildi" in m for m in mesajlar))
+
+        # Olay günlüğünden yeniden kurulumda harcama_itirazlari tablosu birebir aynı kalır.
+        once = [tuple(r) for r in self.sim.db.execute("SELECT * FROM harcama_itirazlari ORDER BY id").fetchall()]
+        yeniden = self._sunucu(self.gunluk_deposu, self.saat)
+        sonra = [tuple(r) for r in yeniden.db.execute("SELECT * FROM harcama_itirazlari ORDER BY id").fetchall()]
+        self.assertEqual(sonra, once)
+        self.sim = yeniden
+
+    # Harcama itirazı kuralları: RET/başkası/havale, TUTAR_FARKLI, MUKERRER, iptal ve 5 açık sınırı.
+    def test_harcama_itirazi_kurallari(self):
+        # RET işlem, başkasının işlemi ve havale için itiraz reddedilir.
+        ret_islem = self._gonder("/api/ben/kart-harcama", {
+            "kart_id": self.banka_karti["id"], "is_yeri_id": self.market["id"], "tutar_kurus": 99_000 * TL,
+        })
+        self.assertEqual(ret_islem["karar"], "RET")
+        self._gonder("/api/ben/itirazlar", {"islem_id": ret_islem["islem_id"], "neden": "TANIMIYORUM"}, 422)
+
+        baska_islem = self.sim.db.execute(
+            "SELECT id FROM islemler WHERE tur = 'KART_HARCAMA' AND karar <> 'RET' AND musteri_id <> ? LIMIT 1",
+            (self.ben["id"],),
+        ).fetchone()[0]
+        self._gonder("/api/ben/itirazlar", {"islem_id": baska_islem, "neden": "TANIMIYORUM"}, 422)
+
+        havale_id = self._havale(100 * TL)["islem_id"]
+        self._gonder("/api/ben/itirazlar", {"islem_id": havale_id, "neden": "TANIMIYORUM"}, 422)
+
+        # TUTAR_FARKLI doğru tutarsız ya da işlem tutarından büyük/eşit olamaz.
+        harca = lambda tutar: self._gonder("/api/ben/kart-harcama", {  # noqa: E731
+            "kart_id": self.banka_karti["id"], "is_yeri_id": self.market["id"], "tutar_kurus": tutar,
+        })["islem_id"]
+        tek_id = harca(111 * TL)
+        self._gonder("/api/ben/itirazlar", {"islem_id": tek_id, "neden": "TUTAR_FARKLI"}, 422)
+        self._gonder("/api/ben/itirazlar", {
+            "islem_id": tek_id, "neden": "TUTAR_FARKLI", "dogru_tutar_kurus": 150 * TL,
+        }, 422)
+        self._gonder("/api/ben/itirazlar", {
+            "islem_id": tek_id, "neden": "TUTAR_FARKLI", "dogru_tutar_kurus": 111 * TL,
+        }, 422)
+
+        # MUKERRER tek harcamada RED, aynı tutarda iki harcamada KABUL alır.
+        tek_itiraz = self._gonder("/api/ben/itirazlar", {"islem_id": tek_id, "neden": "MUKERRER"}, 201)["itiraz_id"]
+        cift_1 = harca(222 * TL)
+        harca(222 * TL)
+        cift_itiraz = self._gonder("/api/ben/itirazlar", {"islem_id": cift_1, "neden": "MUKERRER"}, 201)["itiraz_id"]
+        self.saat.zaman += 4 * GUN
+        self.sim.ilerle(int(self.saat.zaman))
+        durumlar = {k["id"]: k["durum"] for k in self._al("/api/ben/itirazlar")["itirazlar"]}
+        self.assertEqual(durumlar[tek_itiraz], "RED")
+        self.assertEqual(durumlar[cift_itiraz], "KABUL")
+
+        # İncelemedeki itiraz geri çekilince IPTAL olur ve aynı işleme yeniden açılabilir.
+        iptal_islem = harca(50 * TL)
+        ilk_id = self._gonder("/api/ben/itirazlar", {"islem_id": iptal_islem, "neden": "URUN_GELMEDI"}, 201)["itiraz_id"]
+        self._gonder(f"/api/ben/itirazlar/{ilk_id}/iptal", None, 204)
+        durumlar = {k["id"]: k["durum"] for k in self._al("/api/ben/itirazlar")["itirazlar"]}
+        self.assertEqual(durumlar[ilk_id], "IPTAL")
+        self._gonder("/api/ben/itirazlar", {"islem_id": iptal_islem, "neden": "URUN_GELMEDI"}, 201)
+
+        # En fazla 5 açık itiraz olabilir; 6. açık itiraz reddedilir.
+        for sira in range(4):
+            yeni_islem = harca((60 + sira) * TL)
+            self._gonder("/api/ben/itirazlar", {"islem_id": yeni_islem, "neden": "IADE_YAPILMADI"}, 201)
+        altinci = harca(70 * TL)
+        self._gonder("/api/ben/itirazlar", {"islem_id": altinci, "neden": "IADE_YAPILMADI"}, 422)
+
+        # Taksitli harcama itiraz düğmesi almaz ve itiraz açılamaz.
+        taksitli = self._gonder("/api/ben/kart-harcama", {
+            "kart_id": self.kredi_karti["id"], "is_yeri_id": self.market["id"], "tutar_kurus": 900 * TL, "taksit": 3,
+        })
+        self.assertNotEqual(taksitli["karar"], "RET")
+        hareket = next(h for h in self._al("/api/ben/hareketler") if h["id"] == taksitli["islem_id"])
+        self.assertFalse(hareket["itiraz_edilebilir"])
+        self._gonder("/api/ben/itirazlar", {"islem_id": taksitli["islem_id"], "neden": "TANIMIYORUM"}, 422)
+
+
 @unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "TEST_DATABASE_URL tanımlı değil")
 class PostgresGunlukTestleri(unittest.TestCase):
     """Yalnızca bir test veritabanı adresi verilirse çalışır. Tabloyu kullanmadan önce boşaltır."""

@@ -319,6 +319,19 @@ def harcama_analizi(db: sqlite3.Connection, musteri_id: int, ay_sayisi: int = 6)
                     k["gecen_ay_kurus"] += s["tutar_kurus"]
         elif gelen and s["tur"] in GELIR_TURLERI and ay in ozet:
             ozet[ay]["gelir_kurus"] += s["tutar_kurus"]
+        # İtiraz iadesi gibi müşteriye gelen kart harcaması iadeleri o ayın giderinden ve kategorisinden düşülür.
+        elif gelen and s["tur"] == "KART_HARCAMA":
+            if ay in ozet:
+                ozet[ay]["gider_kurus"] -= s["tutar_kurus"]
+            if ay == gecen_ay and s["zaman"] <= ayni_donem_sonu:
+                gecen_ay_ayni_donem -= s["tutar_kurus"]
+            if ay in (bu_ay, gecen_ay):
+                kategori = s["kategori"] or "DIGER"
+                k = kategoriler.setdefault(kategori, {"kategori": kategori, "bu_ay_kurus": 0, "gecen_ay_kurus": 0, "adet": 0})
+                if ay == bu_ay:
+                    k["bu_ay_kurus"] -= s["tutar_kurus"]
+                else:
+                    k["gecen_ay_kurus"] -= s["tutar_kurus"]
 
     return {
         "simulasyon_zamani": simdi,

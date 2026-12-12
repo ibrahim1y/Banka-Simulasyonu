@@ -11,7 +11,8 @@ import sqlite3
 from pathlib import Path
 
 # Şema her değiştiğinde bu sayı artırılır. Eski sürümde kurulmuş bir veritabanı fark edilir.
-SEMA_SURUMU = 19
+# Sürüm 20 yalnızca harcama_itirazlari tablosunu ekler; sürüm 19 yükseltilebilir.
+SEMA_SURUMU = 20
 # Yalnızca yeni tablo ekleyen sürümler. Bu sürümlerde kurulmuş dosya, eksik tablolar eklenerek güncel sürüme yükseltilir.
 # Sürüm 4 hesap ve işlem türlerine yeni değer ekledi; CHECK kısıtı değiştiği için eski dosyalar yükseltilemez,
 # temel veritabanı yeniden üretilmelidir.
@@ -33,7 +34,8 @@ SEMA_SURUMU = 19
 # Sürüm 18 yalnızca islem_etiketleri ve etiket_kurallari tablolarını ekler; sürüm 10-17 dosyaları yükseltilebilir.
 # Sürüm 19 yalnızca ortak_hesaplar, ortak_hesap_uyeleri ve ortak_hesap_hareketleri tablolarını ekler;
 # sürüm 10-18 dosyaları yükseltilebilir.
-YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14, 15, 16, 17, 18)
+# Sürüm 20 yalnızca harcama_itirazlari tablosunu ekler; sürüm 10-19 dosyaları yükseltilebilir.
+YUKSELTILEBILIR_SURUMLER = (10, 11, 12, 13, 14, 15, 16, 17, 18, 19)
 
 # Sabit değer listeleri. Şemadaki CHECK kısıtları da bu listelerden üretilir, böylece kod ve veritabanı aynı değerleri kabul eder.
 SAHIP_TURLERI = ("MUSTERI", "IS_YERI", "SISTEM")
@@ -74,6 +76,8 @@ ISLEM_KAYNAKLARI = ("SIMULASYON", "ZIYARETCI")
 UYARI_SEVIYELERI = ("UYARI", "RET")
 ILISKI_TURLERI = ("AILE", "ARKADAS", "EV_SAHIBI", "IS_ARKADASI")
 IS_YERI_KATEGORILERI = ("MARKET", "AKARYAKIT", "RESTORAN", "GIYIM", "E_TICARET", "ULASIM", "EGLENCE", "SAGLIK", "FATURA")
+# Harcama itirazı neden kodları.
+ITIRAZ_NEDENLERI = ("TANIMIYORUM", "MUKERRER", "URUN_GELMEDI", "IADE_YAPILMADI", "TUTAR_FARKLI")
 
 
 def _secenekler(degerler: tuple[str, ...]) -> str:
@@ -582,6 +586,23 @@ CREATE TABLE IF NOT EXISTS ortak_hesap_hareketleri (
     tur TEXT NOT NULL CHECK (tur IN ('KOYMA', 'CEKME', 'HAVALE'))
 );
 CREATE INDEX IF NOT EXISTS ortak_hesap_hareketleri_hesap ON ortak_hesap_hareketleri(hesap_id, musteri_id);
+-- Müşterinin kart harcamasına açtığı itirazlar ve inceleme sonuçları.
+CREATE TABLE IF NOT EXISTS harcama_itirazlari (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
+    islem_id INTEGER NOT NULL REFERENCES islemler(id),
+    neden TEXT NOT NULL CHECK (neden IN ({_secenekler(ITIRAZ_NEDENLERI)})),
+    aciklama TEXT,
+    dogru_tutar_kurus INTEGER,
+    iade_kurus INTEGER NOT NULL CHECK (iade_kurus > 0),
+    durum TEXT NOT NULL CHECK (durum IN ('INCELEMEDE', 'KABUL', 'RED', 'IPTAL')),
+    olusturma INTEGER NOT NULL,
+    karar_zamani INTEGER NOT NULL,
+    sonuc_zamani INTEGER,
+    sonuc_aciklama TEXT,
+    iade_islem_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS itiraz_musteri ON harcama_itirazlari(musteri_id, durum);
 CREATE TABLE IF NOT EXISTS etiket_kurallari (
     musteri_id INTEGER NOT NULL REFERENCES musteriler(id),
     alan_hesap_id INTEGER NOT NULL REFERENCES hesaplar(id),

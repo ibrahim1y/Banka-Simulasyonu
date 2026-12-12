@@ -18,7 +18,8 @@ const gunlereBol = (hareketler) => {
 // etiketDegisti ve etiketAdlari gider etiketleme için satırlara iletilir.
 // Liste kapalı başlar ve başlıktaki düğmeyle açılır; sayfa gereksiz uzamaz.
 // acikBasla verilirse (ör. "Tüm hareketler" bağlantısıyla gelindiğinde) açık başlar.
-export default function Hareketler({ hareketler, musteriId, dahaFazla, sonaGelindi, yukleniyor, etiketDegisti, etiketAdlari, acikBasla = false }) {
+// itirazDegisti harcama itirazı sonrasında hareketlerin yenilenmesi için satıra iletilir.
+export default function Hareketler({ hareketler, musteriId, dahaFazla, sonaGelindi, yukleniyor, etiketDegisti, etiketAdlari, itirazDegisti, acikBasla = false }) {
   const [acik, setAcik] = useState(null);
   const gorunur = acik ?? acikBasla;
   const listeId = useId();
@@ -49,7 +50,8 @@ export default function Hareketler({ hareketler, musteriId, dahaFazla, sonaGelin
             <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-400">{gun.baslik}</h3>
             <ul className="divide-y divide-slate-200 dark:divide-slate-800">
               {gun.liste.map((islem) => (
-                <IslemSatiri key={islem.id} islem={islem} musteriId={musteriId} etiketDegisti={etiketDegisti} etiketAdlari={etiketAdlari} />
+                // Harcama itirazı yenileme geri çağrısı satıra geçirilir.
+                <IslemSatiri key={islem.id} islem={islem} musteriId={musteriId} etiketDegisti={etiketDegisti} etiketAdlari={etiketAdlari} itirazDegisti={itirazDegisti} />
               ))}
             </ul>
           </div>

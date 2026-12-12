@@ -4,6 +4,9 @@ import { KararRozeti } from './ortak.jsx';
 // Gider etiketi düzenleyicisi.
 import { useState } from 'react';
 import EtiketDuzenleyici from '../sayfalar/hesabim/EtiketDuzenleyici.jsx';
+// Harcama itirazı formu ve durum rozeti yardımcıları.
+import { durumEtiketi, durumRengi } from '../itiraz.js';
+import ItirazFormu from '../sayfalar/hesabim/ItirazFormu.jsx';
 
 // Bir işlemin liste satırı.
 // musteriId verilirse işlem o müşterinin gözünden gösterilir (gelen/giden, karşı taraf).
@@ -11,8 +14,10 @@ import EtiketDuzenleyici from '../sayfalar/hesabim/EtiketDuzenleyici.jsx';
 // onSec verilirse satır tıklanabilir olur (ör. panelde işlemin müşterisini açmak için).
 // ayrintili verilirse kural adları yerine kuralların açıklama mesajları gösterilir.
 // etiketDegisti verilirse müşterinin giderlerinde etiket düğmesi ve düzenleyicisi gösterilir.
-export default function IslemSatiri({ islem, musteriId, yeni = false, onSec, ayrintili = false, etiketDegisti, etiketAdlari }) {
+// itirazDegisti verilirse uygun kart harcamalarında itiraz düğmesi ve açılır formu gösterilir.
+export default function IslemSatiri({ islem, musteriId, yeni = false, onSec, ayrintili = false, etiketDegisti, etiketAdlari, itirazDegisti }) {
   const [etiketAcik, setEtiketAcik] = useState(false);
+  const [itirazAcik, setItirazAcik] = useState(false);
   const etiketlenebilir = Boolean(etiketDegisti && islem.etiketlenebilir);
   const yon = musteriId === undefined ? 'DIS' : islemYonu(islem, musteriId);
   const karsiTaraf = yon === 'GELEN' ? islem.gonderen.ad : islem.alan.ad;
@@ -81,6 +86,31 @@ export default function IslemSatiri({ islem, musteriId, yeni = false, onSec, ayr
         )}
         {etiketAcik && (
           <EtiketDuzenleyici islem={islem} adlar={etiketAdlari} kapat={() => setEtiketAcik(false)} kaydedildi={etiketDegisti} />
+        )}
+        {/* Uygun kart harcamasında itiraz düğmesi, açılmış itirazda durum rozeti gösterilir. */}
+        {itirazDegisti && islem.itiraz_edilebilir && (
+          <button
+            type="button"
+            onClick={() => setItirazAcik(true)}
+            className="mt-1 ml-1 inline-flex min-h-8 items-center rounded-full border border-slate-300 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            İtiraz et
+          </button>
+        )}
+        {islem.itiraz && (
+          <span
+            className={`mt-1 ml-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${durumRengi(islem.itiraz.durum)}`}
+          >
+            İtiraz: {durumEtiketi(islem.itiraz.durum)}
+          </span>
+        )}
+        {itirazDegisti && islem.itiraz_edilebilir && (
+          <ItirazFormu
+            islem={islem}
+            acik={itirazAcik}
+            kapat={() => setItirazAcik(false)}
+            tamamlandi={itirazDegisti}
+          />
         )}
       </div>
       <div className="shrink-0 text-right">

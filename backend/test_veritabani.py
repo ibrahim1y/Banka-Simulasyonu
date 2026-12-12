@@ -84,7 +84,9 @@ class SemaTestleri(unittest.TestCase):
              # Gider etiketleri ve alıcı kuralları.
              "islem_etiketleri", "etiket_kurallari",
              # Ortak hesap tabloları.
-             "ortak_hesaplar", "ortak_hesap_uyeleri", "ortak_hesap_hareketleri"},
+             "ortak_hesaplar", "ortak_hesap_uyeleri", "ortak_hesap_hareketleri",
+             # Harcama itirazları tablosu.
+             "harcama_itirazlari"},
         )
 
     def test_sema_surumu_yazilir_ve_tekrar_kurulum_zararsizdir(self):

@@ -657,6 +657,9 @@ class Planlayici:
         # Ayın ilk günü KMH faizi.
         import kmh
         kmh.gunu_planla(self.db, gun_baslangici, ekle_sahip)
+        # Karar günü gelen harcama itirazlarının sonuçlandırılması.
+        import itiraz
+        itiraz.gunu_planla(self.db, gun_baslangici, ekle_sahip)
 
         olaylar.sort(key=lambda o: o.anahtar)
         return olaylar
@@ -891,6 +894,11 @@ class Uygulayici:
         if olay.tur == "KMH_FAIZ":
             import kmh
             kmh.faiz_isle(self.motor, self.db, olay.zaman, m)
+            return None
+        # Harcama itirazı inceleme kararı ve gerekirse iade.
+        if olay.tur == "ITIRAZ_KARAR":
+            import itiraz
+            itiraz.karar_ver(self.motor, self.db, olay.zaman, olay.veri[0])
             return None
         raise ValueError(f"Bilinmeyen olay türü: {olay.tur}")
 

@@ -181,6 +181,9 @@ class ZiyaretciServisi:
         sim.ziyaretci_olayi_tanimla("ETIKET_KURALI_SIL", self._etiket_kurali_sil)
         # Ortak hesap olayları.
         sim.ziyaretci_olayi_tanimla("ORTAK_HESAP", self._ortak_hesap)
+        # Harcama itirazı açma ve geri çekme olayları.
+        sim.ziyaretci_olayi_tanimla("ITIRAZ", self._itiraz)
+        sim.ziyaretci_olayi_tanimla("ITIRAZ_IPTAL", self._itiraz_iptal)
         # Serbest çalışan izin fonu ve izin planlama olayları.
         sim.ziyaretci_olayi_tanimla("SERBEST_IZIN_AYAR", self._serbest_izin_ayar)
         sim.ziyaretci_olayi_tanimla("SERBEST_IZIN_PLANLA", self._serbest_izin_planla)
@@ -506,6 +509,25 @@ class ZiyaretciServisi:
         if veri.get("is") not in islemler:
             raise GecersizIstek("Geçersiz ortak hesap işlemi")
         return islemler[veri["is"]]()
+    # Harcama itirazı açma ve incelemedeki itirazı geri çekme.
+    def itiraz_ac(self, musteri_id: int, islem_id: int, neden: str, aciklama: str | None = None,
+                  dogru_tutar_kurus: int | None = None, karti_kapat: bool = False) -> int:
+        return self.sim.ziyaretci_olayi("ITIRAZ", {
+            "musteri_id": musteri_id, "islem_id": islem_id, "neden": neden, "aciklama": aciklama,
+            "dogru_tutar_kurus": dogru_tutar_kurus, "karti_kapat": bool(karti_kapat),
+        })
+
+    def _itiraz(self, zaman: int, veri: dict) -> int:
+        import itiraz
+        return itiraz.ac(self.db, zaman, veri["musteri_id"], veri["islem_id"], veri["neden"],
+                         veri.get("aciklama"), veri.get("dogru_tutar_kurus"), bool(veri.get("karti_kapat", False)))
+
+    def itiraz_iptal(self, musteri_id: int, itiraz_id: int) -> None:
+        self.sim.ziyaretci_olayi("ITIRAZ_IPTAL", {"musteri_id": musteri_id, "itiraz_id": itiraz_id})
+
+    def _itiraz_iptal(self, zaman: int, veri: dict) -> None:
+        import itiraz
+        itiraz.iptal(self.db, zaman, veri["musteri_id"], veri["itiraz_id"])
 
     # Bir alıcının etiket kuralını kaldırır; daha önce elle verilen etiketler kalır.
     def etiket_kurali_sil(self, musteri_id: int, alan_hesap_id: int) -> None:
